@@ -1,7 +1,9 @@
 import type { PowerSpectrum } from "../../teaching/simulatedAnalysis";
 
+import type { GameClassifierProfile } from "./gameClassifier";
+
 export interface SignalConfig {
-  classifierProfile?: "fir-baseline-v1" | "butterworth-trial-v1";
+  classifierProfile?: GameClassifierProfile;
   sampleRateHz: number;
   channelCount: number;
   leadNames: string[];

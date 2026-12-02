@@ -12,6 +12,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Callable, Dict, Optional, Protocol
 
+from .card_trigger import CardTrigger
 from .config import GatewayConfig
 from .device_client import DeviceClient, DeviceState
 from .legacy_adapter import LegacyBciAdapter
@@ -35,6 +36,7 @@ class GatewayController(Protocol):
     def stop_acquisition(self) -> str: ...
     def disconnect(self) -> None: ...
     def stimulus_marker(self, marker: Dict[str, Any]) -> Dict[str, Any]: ...
+    def card_stimulus_onset(self, marker: Dict[str, Any]) -> Dict[str, Any]: ...
     def bci_decision(self, decision: Dict[str, Any]) -> None: ...
     def calibration_model(self, model: Dict[str, Any]) -> None: ...
     def shutdown(self) -> None: ...
@@ -50,6 +52,9 @@ class DeviceGatewayController:
         self.properties = None
         self.stream = None
         self.session_id = None
+        self.card_trigger: Optional[CardTrigger] = None
+        self.paired = None
+        self.paired_onset = None
         self._reader = None
         self._reader_stop = threading.Event()
         self._lock = threading.RLock()
@@ -88,6 +93,8 @@ class DeviceGatewayController:
                 capacity_chunks=64,
             )
             self.session_id = session_id
+            self.paired = None
+            self.paired_onset = None
             sessions_root = Path(os.environ.get("BRAIN_GAME_SESSIONS_DIR", "sessions"))
             self._session_writer = SessionWriter(
                 sessions_root,
@@ -97,6 +104,8 @@ class DeviceGatewayController:
                 protocol_version=PROTOCOL_VERSION,
             )
             self.last_error = None
+            trig = [i for i, lead in enumerate(self.properties.lead_names) if lead.strip().upper() == "TRIG"]
+            self.card_trigger = CardTrigger(trig[0]) if len(trig) == 1 else None
             self._reader_stop.clear()
             self.client.start_acquisition()
             self._reader = threading.Thread(
@@ -115,11 +124,16 @@ class DeviceGatewayController:
                     frames = self.client.receive_frames()
                 except socket.timeout:
                     continue
+                received_counter_ns = time.perf_counter_ns()
                 for frame in frames:
                     chunk = self.stream.ingest(frame, time.monotonic_ns())
                     if chunk is not None:
                         if self._session_writer is not None:
                             self._session_writer.write_eeg_chunk(chunk)
+                        if self.card_trigger is not None:
+                            self.card_trigger.observe(chunk, received_counter_ns)
+                        if self.paired is not None:
+                            self.paired.observe(chunk)
                         self.stream.pop()
                         on_binary(encode_eeg_chunk(self.session_id, chunk))
         except Exception as exc:
@@ -174,6 +188,29 @@ class DeviceGatewayController:
         record["markerSampleIndex"] = marker_sample_index
         self._session_writer.write_marker(record)
         return {"gatewayMonotonicNs": marker_ns, "markerSampleIndex": str(marker_sample_index)}
+
+    def card_stimulus_onset(self, marker: Dict[str, Any]) -> Dict[str, Any]:
+        if not self.session_id or marker.get("sessionId") != self.session_id or self._reader_stop.is_set():
+            raise RuntimeError("刺激回标需要当前采集会话")
+        writer = self._session_writer
+        if writer is None or self.card_trigger is None:
+            raise RuntimeError("设备未提供唯一的 TRIG 通道")
+        trial_id = str(uuid.UUID(str(marker.get("trialId", ""))))
+        marker_type = marker.get("markerType")
+        if marker_type not in ("stimulus_start", "paper_plane_stimulus_start"):
+            raise ValueError("硬件标签仅用于刺激首帧")
+        record = {k: v for k, v in marker.items() if k not in ("requestId", "type", "protocolVersion")}
+        record.update(alignmentSource="7110-TRIG", triggerCode=1)
+        try:
+            echo = self.card_trigger.mark(trial_id)
+        except (ValueError, RuntimeError, OSError) as exc:
+            event_type = "stimulus_trigger_failed" if marker_type == "paper_plane_stimulus_start" else "card_trigger_failed"
+            writer.write_event(event_type, {"trialId": trial_id, "reason": str(exc)})
+            raise
+        writer.write_marker({**record, **echo})
+        if marker.get("pairedProtocol") == "paired-trig-6-32-v1":
+            self.paired_onset = (trial_id, echo["markerSampleIndex"])
+        return {**echo, "markerSampleIndex": str(echo["markerSampleIndex"]), "alignmentSource": "7110-TRIG"}
 
     def bci_decision(self, decision: Dict[str, Any]) -> None:
         if self.session_id is None:
@@ -320,6 +357,13 @@ class _GatewayHandler(socketserver.BaseRequestHandler):
             elif command == "disconnect":
                 self.server.controller.disconnect()
                 result = command_result(request_id, command, True, "device_status")
+            elif command in ("card_stimulus_onset", "stimulus_trigger_onset"):
+                marker_data = self.server.controller.card_stimulus_onset(message)
+                result = command_result(request_id, command, True, data=marker_data)
+            elif command in ("paired_prepare", "paired_capture", "paired_commit", "paired_fit"):
+                from .paired_protocol import handle
+                data = handle(self.server.controller, command, message)
+                result = command_result(request_id, command, True, data=data)
             elif command == "stimulus_marker":
                 marker_data = self.server.controller.stimulus_marker(message)
                 result = command_result(request_id, command, True, data=marker_data)

@@ -21,7 +21,7 @@ test("visible mode rules agree with actual candidate counts and winning cards", 
 
 test("difficulty recommendations are optional and scoring has a common scale", () => {
   assert.equal(GAME_PRESENTATION.simple.next, "difficult1");
-  assert.equal(GAME_PRESENTATION.difficult1.next, "difficult2");
+  assert.equal(GAME_PRESENTATION.difficult1.next, null);
   assert.equal(GAME_PRESENTATION.difficult2.next, null);
   const baseline = scoreChoice("simple", 100, 1, 0, 0, 2200);
   for (const mode of ["difficult1", "difficult2"]) {

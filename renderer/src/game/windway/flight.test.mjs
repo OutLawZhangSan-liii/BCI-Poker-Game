@@ -3,7 +3,46 @@ import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { loadSignalModule } from "../../../../tools/signal-module-harness.mjs";
 import { newFlight, stepFlight, wind, gateTime, gateOffset, gateHalfOpening, gateFrameWidth, corridorHalfWidth, newMarkers, observeCommand, markGaze, clearMarkerContext } from "./flight.ts";
+import { FlightTriggerAlignment } from "./triggerAlignment.ts";
 const { WindwayDecoder, chebyshevSections } = loadSignalModule(fileURLToPath(new URL("./decoder.ts", import.meta.url))).exports;
+test("flight decoding starts at an in-packet TRIG and preserves packet timing", () => {
+  const packet = (start, count) => ({firstSampleIndex: BigInt(start), sampleCountPerChannel: count});
+  const decoder = new WindwayDecoder(250, "dynamic");
+  const slices = [], votes = [];
+  const alignment = new FlightTriggerAlignment(({chunk, receivedAt}, offset) => {
+    const start = Number(chunk.firstSampleIndex) + offset;
+    const length = chunk.sampleCountPerChannel - offset;
+    slices.push([start, length, receivedAt]);
+    const channels = Array.from({length: 4}, () =>
+      Float32Array.from({length}, (_, i) => Math.sin(2 * Math.PI * 12 * (start + i) / 250)));
+    decoder.push(channels, (vote, i) => votes.push([start + i, vote.dir, vote.window]));
+  });
+  alignment.push(packet(100, 100), 1200);
+  alignment.push(packet(200, 100), 1600);
+  assert.deepEqual(slices, []);
+  alignment.align({alignmentSource: "7110-TRIG", markerSampleIndex: "223"});
+  assert.deepEqual(slices, [[223, 77, 1600]]);
+  for (let i = 300; i < 800; i += 100) alignment.push(packet(i, 100), 1600 + 4 * (i - 200));
+  assert.deepEqual(votes[0], [597, 0, 2]);
+  assert.deepEqual(votes[1], [660, -1, 1]);
+});
+
+test("flight rejects a missing trigger packet and can align a later packet on resume", () => {
+  const packet = start => ({firstSampleIndex: BigInt(start), sampleCountPerChannel: 100});
+  const received = [];
+  const consume = ({chunk}, offset) => received.push(chunk.firstSampleIndex + BigInt(offset));
+  const first = new FlightTriggerAlignment(consume);
+  first.push(packet(300), 400);
+  assert.throws(() => first.align({alignmentSource: "7110-TRIG", markerSampleIndex: "299"}), /TRIG/);
+  assert.deepEqual(received, []);
+  const resumed = new FlightTriggerAlignment(consume);
+  assert.throws(() => resumed.align({alignmentSource: "estimated", markerSampleIndex: "521"}), /TRIG/);
+  resumed.align({alignmentSource: "7110-TRIG", markerSampleIndex: "521"});
+  resumed.push(packet(400), 800);
+  resumed.push(packet(500), 1200);
+  assert.deepEqual(received, [521n]);
+});
+
 test("continuous and fixed gates count encounters, including misses", () => {
   for (const difficulty of ["easy","hard"]) for (const limit of [0,10]) {
     const flight = newFlight(difficulty); let done = false;

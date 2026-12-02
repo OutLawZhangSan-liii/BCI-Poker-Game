@@ -45,6 +45,7 @@ test('late markers cannot align a stopped trial or replace the origin of a newer
   worker.send({ type: 'set_trial_marker', sessionId: 'other-session', trialId: 'new', firstSampleIndex: '100' });
   assert.equal(worker.origin(), null);
   worker.send({ type: 'set_trial_marker', sessionId: 'session', trialId: 'new', firstSampleIndex: '200' });
+  worker.send({ type: 'set_trial_marker', sessionId: 'session', trialId: 'new', firstSampleIndex: '201' });
   assert.equal(worker.origin(), 200n);
   assert.deepEqual(worker.messages.filter(message => message.type === 'error'), []);
 });
@@ -72,6 +73,65 @@ function startRealWorker(publishAnalysis = true, publishMatches = false) {
   worker.send({ type: 'set_trial_marker', sessionId: session, trialId: 'real', firstSampleIndex: '0' });
   return worker;
 }
+
+test('poker windows start at the TRIG sample inside a queued packet', () => {
+  const worker = loadWorker();
+  worker.send({type:'configure',config:{sampleRateHz:256,channelCount:4,leadNames:['P3','P4','Oz','Pz'],
+    targetFrequenciesHz:[12,15],windowSeconds:2.5,hopSeconds:.25,harmonics:3,
+    classifierProfile:'butterworth-trial-v1',confidenceThreshold:.25,marginThreshold:.08,requiredVotes:2}});
+  worker.send({type:'start_trial',sessionId:session,trialId:'card'});
+  worker.send({type:'eeg',buffer:frame(1000,950,[12],1)});
+  assert.equal(worker.messages.some(m=>m.type==='decision'),false);
+  worker.send({type:'set_trial_marker',sessionId:session,trialId:'card',firstSampleIndex:'1055'});
+  assert.equal(worker.messages.some(m=>m.type==='decision'),false); // 895 usable, first end is 896
+  worker.send({type:'eeg',buffer:frame(1950,65,[12],2)});
+  const windows=worker.messages.filter(m=>m.type==='decision').map(m=>m.decision);
+  assert.deepEqual(windows.map(d=>[d.windowStartSample,d.windowEndSample]),[[256,896],[320,960]]);
+  assert.equal(windows[0].rejected,true);
+  assert.equal(windows[1].candidateIndex,0);
+});
+
+function startPrewarmedPoker(worker) {
+  worker.send({ type: 'configure', config: {
+    sampleRateHz: 256, channelCount: 4, leadNames: ['P3', 'P4', 'Oz', 'Pz'],
+    targetFrequenciesHz: [12, 15], windowSeconds: 2.5, hopSeconds: .25, harmonics: 3,
+    classifierProfile: 'butterworth-prewarmed-v2', confidenceThreshold: .25,
+    marginThreshold: .08, requiredVotes: 2, maxTrialSeconds: 6,
+  } });
+  worker.send({ type: 'start_trial', sessionId: session, trialId: 'prewarmed' });
+}
+
+test('prewarmed poker filters preview samples and keeps the existing TRIG-relative scoring offset', () => {
+  const worker = loadWorker();
+  startPrewarmedPoker(worker);
+  worker.send({ type: 'eeg', buffer: frame(1000, 950, [12], 1) });
+  assert.equal(worker.messages.find(m => m.type === 'stats').bufferedSamples, 950);
+  assert.equal(worker.messages.some(m => m.type === 'decision'), false);
+  worker.send({ type: 'set_trial_marker', sessionId: session, trialId: 'prewarmed', firstSampleIndex: '1350' });
+  assert.equal(worker.messages.some(m => m.type === 'decision'), false);
+  worker.send({ type: 'eeg', buffer: frame(1950, 300, [12], 2) });
+  let decisions = worker.messages.filter(m => m.type === 'decision').map(m => m.decision);
+  assert.deepEqual(decisions.map(d => [d.windowStartSample, d.windowEndSample]), [[256, 896]]);
+  assert.equal(decisions[0].reason, 'unstable_vote');
+  worker.send({ type: 'eeg', buffer: frame(2250, 750, [12], 3) });
+  decisions = worker.messages.filter(m => m.type === 'decision').map(m => m.decision);
+  assert.equal(decisions.find(d => !d.rejected).windowEndSample, 960);
+  assert.equal(decisions.find(d => !d.rejected).candidateIndex, 0);
+  assert.ok(decisions.every(d => d.windowEndSample <= 1536));
+  assert.deepEqual(worker.messages.filter(m => m.type === 'error'), []);
+});
+
+test('a gap spanning stimulus onset forces poker to warm up on continuous samples again', () => {
+  const worker = loadWorker();
+  startPrewarmedPoker(worker);
+  worker.send({ type: 'eeg', buffer: frame(1000, 300, [12], 1) });
+  worker.send({ type: 'eeg', buffer: frame(1390, 100, [12], 3) });
+  worker.send({ type: 'set_trial_marker', sessionId: session, trialId: 'prewarmed', firstSampleIndex: '1350' });
+  worker.send({ type: 'eeg', buffer: frame(1490, 1000, [12], 4) });
+  const decisions = worker.messages.filter(m => m.type === 'decision').map(m => m.decision);
+  assert.equal(decisions[0].windowStartSample, 1390 + 256 - 1350);
+  assert.deepEqual(worker.messages.filter(m => m.type === 'error'), []);
+});
 
 test('Worker selects P3/P4/Oz/Pz by real metadata even with extra O1/O2 and reordered mixed-case names', () => {
   const worker = loadWorker();

@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, writeFile, rm, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { CHALLENGE_RULE_VERSION, CHALLENGE_MODES, createChallenge, finishAttempt, challengeMetrics, rankChallenges, recoverChallenge, validateChallenge, isRoundComplete } from "../../../desktop/main/challengeModel.ts";
+import { CHALLENGE_RULE_VERSION, CHALLENGE_MODES, challengeModes, createChallenge, finishAttempt, challengeMetrics, rankChallenges, recoverChallenge, validateChallenge, isRoundComplete } from "../../../desktop/main/challengeModel.ts";
 import { ChallengeStore } from "../../../dist-desktop/main/challengeStore.js";
 import { ChallengeSession } from "./challengeSession.ts";
 import { generateGameRound, scoreChoice } from "./engine.ts";
@@ -12,7 +12,7 @@ import { generateGameRound, scoreChoice } from "./engine.ts";
 const config = { ruleVersion: CHALLENGE_RULE_VERSION, classifier: "test-classifier", stimulus: "test-stimulus" };
 const empty = () => createChallenge(randomUUID(), "001234", "模拟同学", config);
 function pending(record, ordinal, outcome = "correct", elapsed = 2000) {
-  const next = structuredClone(record), mode = CHALLENGE_MODES[Math.floor(ordinal / 10)];
+  const next = structuredClone(record), mode = challengeModes(record.configuration.ruleVersion)[Math.floor(ordinal / 10)];
   let round = next.rounds[ordinal];
   if (!round) { round = { ...generateGameRound(mode, () => .4), mode, index: ordinal % 10, attempts: [] }; next.rounds.push(round); }
   const id = randomUUID();
@@ -23,7 +23,7 @@ function pending(record, ordinal, outcome = "correct", elapsed = 2000) {
     logicalStartMs: 990, firstFrameMs: 1000, endedMs: 1000 + elapsed, reason: null };
   return { next, id, result };
 }
-function full(outcomes = Array(30).fill("correct"), elapsed = 2000) {
+function full(outcomes = Array(20).fill("correct"), elapsed = 2000) {
   let r = empty();
   outcomes.forEach((outcome, i) => { const p = pending(r, i, outcome, elapsed); r = finishAttempt(p.next, p.id, p.result); });
   return r;
@@ -34,13 +34,13 @@ test("identity keeps leading zeros and validates required fields", () => {
   assert.throws(() => createChallenge(randomUUID(), "  ", "同学", config));
   assert.throws(() => createChallenge(randomUUID(), "123", "", config));
 });
-test("thirty rounds include refusals without retries, and streak resets at mode boundaries", () => {
-  const r = full(Array.from({ length: 30 }, (_, i) => i === 4 ? "rejected" : i === 15 ? "incorrect" : "correct"), 2200);
+test("twenty rounds include refusals without retries, and streak resets at mode boundaries", () => {
+  const r = full(Array.from({ length: 20 }, (_, i) => i === 4 ? "rejected" : i === 15 ? "incorrect" : "correct"), 2200);
   const m = challengeMetrics(r);
-  assert.equal(r.status, "completed"); assert.equal(m.completed, 30);
-  assert.equal(m.correct, 28); assert.equal(m.incorrect, 1); assert.equal(m.rejected, 1);
-  assert.equal(m.firstAccuracy, 28 / 30); assert.equal(m.finalAccuracy, 28 / 30);
-  assert.equal(m.meanMs, 2200); assert.equal(m.correctMeanMs, 2200); assert.equal(m.longestStreak, 10);
+  assert.equal(r.status, "completed"); assert.equal(m.completed, 20);
+  assert.equal(m.correct, 18); assert.equal(m.incorrect, 1); assert.equal(m.rejected, 1);
+  assert.equal(m.firstAccuracy, 18 / 20); assert.equal(m.finalAccuracy, 18 / 20);
+  assert.equal(m.meanMs, 2200); assert.equal(m.correctMeanMs, 2200); assert.equal(m.longestStreak, 5);
   for (const mode of CHALLENGE_MODES) assert.equal(challengeMetrics(r, mode).completed, 10);
   assert.equal(challengeMetrics(full()).longestStreak, 10);
   assert.deepEqual(scoreChoice("simple", 400, 4, null, 0, 6500), { total: 400, streak: 0, gained: 0, correct: false });
@@ -59,15 +59,27 @@ test("timeout and analysis wait are not clipped; only interrupted attempts can b
   assert.equal(challengeMetrics(r).firstAccuracy, 1); assert.equal(challengeMetrics(r).meanMs, 3210);
   assert.equal(r.rounds[0].attempts.length, 2);
 });
+test("historical three-stage records retain all thirty rounds", () => {
+  let record = empty();
+  record.configuration = {...record.configuration, ruleVersion: "three-stage-v1-no-retry"};
+  for (let i = 0; i < 30; i++) {
+    const attempt = pending(record, i);
+    record = finishAttempt(attempt.next, attempt.id, attempt.result);
+  }
+  validateChallenge(record);
+  assert.equal(record.status, "completed");
+  assert.equal(challengeMetrics(record).completed, 30);
+  assert.equal(rankChallenges([record], "overall", config).length, 0);
+});
 test("rankings use full precision, include repeated people, tie ranks, exclude partial and other configurations", () => {
-  const a = full(), b = full(), slow = full(undefined, 2000.0001), weak = full(Array(30).fill("incorrect")), partial = empty();
+  const a = full(), b = full(), slow = full(undefined, 2000.0001), weak = full(Array(20).fill("incorrect")), partial = empty();
   const foreign = full(); foreign.configuration = { ...config, classifier: "future-version" };
   const rows = rankChallenges([weak, a, slow, b, partial, foreign], "overall", config);
   assert.equal(rows.length, 4); assert.deepEqual(rows.map(r => r.rank), [1, 1, 3, 4]);
   assert.equal(rows[2].record.id, slow.id);
-  const twenty = full(Array.from({ length: 30 }, (_, i) => i < 20 ? "correct" : "rejected"));
-  const twentyOne = full(Array.from({ length: 30 }, (_, i) => i < 21 ? "correct" : "rejected"));
-  assert.deepEqual(rankChallenges([twenty, twentyOne], "speed", config).map(r => r.record.id), [twentyOne.id]);
+  const thirteen = full(Array.from({ length: 20 }, (_, i) => i < 13 ? "correct" : "rejected"));
+  const fourteen = full(Array.from({ length: 20 }, (_, i) => i < 14 ? "correct" : "rejected"));
+  assert.deepEqual(rankChallenges([thirteen, fourteen], "speed", config).map(r => r.record.id), [fourteen.id]);
   for (const strategy of ["accuracy", "speed", "streak"]) assert.equal(rankChallenges([a, b], strategy, config).length, 2);
 });
 
@@ -161,12 +173,12 @@ test("lost save acknowledgements recover the committed result without duplicate 
   assert.equal(challengeMetrics(session.record).completed, 1);
   assert.equal(session.record.rounds[0].attempts.length, 1);
 });
-test("simulated decisions complete 30 rounds through the real session/store, with restart and interruption", async t => {
+test("simulated decisions complete 20 rounds through the real session/store, with restart and interruption", async t => {
   const { directory } = await storeFixture(t);
   let store = new ChallengeStore(directory);
   let session = new ChallengeSession(r => store.save(r), () => {}, () => {}, recoverChallenge);
   session.load(await store.create(empty()));
-  for (let i = 0; i < 30; i++) {
+  for (let i = 0; i < 20; i++) {
     let p = pending(session.record, i, i % 7 === 0 ? "rejected" : i % 5 === 0 ? "incorrect" : "correct", 2300 + i);
     await session.mutate(() => p.next);
     if (i === 12) {
@@ -177,10 +189,11 @@ test("simulated decisions complete 30 rounds through the real session/store, wit
       p = pending(session.record, i, "correct", 2312); await session.mutate(() => p.next);
     }
     await session.mutate(r => finishAttempt(r, p.id, p.result));
-    if (i === 9 || i === 19) assert.ok(session.record.restUntil > Date.now());
+    if (i === 9) assert.ok(session.record.restUntil > Date.now());
+    if (i === 19) assert.equal(session.record.restUntil, 0);
   }
   const r = await new ChallengeStore(directory).get(session.record.id);
-  assert.equal(r.status, "completed"); assert.equal(challengeMetrics(r).completed, 30);
-  assert.equal(r.rounds.length, 30); assert.equal(r.rounds[12].attempts.filter(a => a.outcome === "invalid").length, 1);
+  assert.equal(r.status, "completed"); assert.equal(challengeMetrics(r).completed, 20);
+  assert.equal(r.rounds.length, 20); assert.equal(r.rounds[12].attempts.filter(a => a.outcome === "invalid").length, 1);
   assert.equal(rankChallenges([r], "overall", config)[0].rank, 1);
 });

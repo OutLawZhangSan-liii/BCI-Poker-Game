@@ -20,7 +20,9 @@ test('formal game requires connected streaming EEG and all four real leads',()=>
  assert.match(gameEegReadiness(false,false,[]),/连接/);
  assert.match(gameEegReadiness(true,false,['P3','P4','Oz','Pz']),/采集/);
  assert.match(gameEegReadiness(true,true,['P3','Oz','Pz']),/P4/);
- assert.equal(gameEegReadiness(true,true,['pz',' OZ ','P3','p4']),null);
+ assert.match(gameEegReadiness(true,true,['pz',' OZ ','P3','p4']),/TRIG/);
+ assert.equal(gameEegReadiness(true,true,['pz',' OZ ','P3','p4',' trig ']),null);
+ assert.match(gameEegReadiness(true,true,['P3','P4','Oz','Pz','TRIG','trig']),/TRIG/);
  assert.match(gameEegReadiness(true,true,['O1','O2','P3','P4']),/Oz.*Pz/);
  for(const missing of ['P3','P4','Oz','Pz']) {
   assert.notEqual(gameEegReadiness(true,true,['P3','P4','Oz','Pz'].filter(lead=>lead!==missing)),null);

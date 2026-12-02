@@ -65,7 +65,7 @@ export class GatewayClient extends EventTarget {
     if (!this.connected || !this.socket) return Promise.reject(new Error("gateway is not connected"));
     const requestId = crypto.randomUUID();
     return new Promise<CommandResult<T>>((resolve, reject) => {
-      const timer = window.setTimeout(() => { this.pending.delete(requestId); reject(new Error(`${type} timed out`)); }, 5_000);
+      const timer = window.setTimeout(() => { this.pending.delete(requestId); reject(new Error(`${type} timed out`)); }, type === "paired_prepare" || type === "paired_fit" ? 30000 : 5000);
       this.pending.set(requestId, { resolve: resolve as (result: CommandResult) => void, reject, timer });
       this.socket!.send(JSON.stringify({ protocolVersion: GATEWAY_PROTOCOL_VERSION, requestId, type, ...data }));
     });

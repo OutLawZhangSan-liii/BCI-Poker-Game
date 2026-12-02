@@ -67,3 +67,26 @@ html .windway-tools .game-settings-fold .game-settings-fold__trigger { grid-temp
 .windway-summary dt { font-weight: 600; }
 .windway-summary dd { margin: .18em 0; font-size: clamp(22px, 2vw, 32px); font-variant-numeric: tabular-nums; }
 .windway-summary .windway-summary-note { font-size: clamp(13px, 1vw, 17px); line-height: 1.45; color: #4d6181; }
+
+
+.windway-pilot-cue {
+  position: absolute; z-index: 2;
+  inset: auto clamp(12px, 2vw, 28px) clamp(12px, 2.4vh, 28px);
+  width: fit-content; margin: 0 auto; padding: .22em .65em;
+  border-radius: 12px; background: var(--color-paper); color: var(--color-ink);
+  font-size: clamp(24px, 2.6vw, 42px); font-weight: 700; line-height: 1.25;
+  text-align: center; pointer-events: none;
+}
+.windway-pilot-cue:empty { visibility: hidden; }
+.windway-center-fixation {
+  position: absolute; top: var(--target-y); left: 50%; width: 16px; height: 16px;
+  transform: translate(-50%, -50%); font-size: 0;
+  background: linear-gradient(#151515, #151515) center / 100% 1.5px no-repeat,
+    linear-gradient(#151515, #151515) center / 1.5px 100% no-repeat;
+}
+.windway-pilot-summary { width: min(52rem, 94%); max-height: 83%; overflow: auto; }
+.windway-pilot-summary__header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.windway-pilot-summary table { width: 100%; border-collapse: collapse; margin: 1em 0 .45em; font-variant-numeric: tabular-nums; }
+.windway-pilot-summary caption, .windway-pilot-summary h3 { text-align: left; font-weight: 700; margin: .6em 0 .25em; }
+.windway-pilot-summary th, .windway-pilot-summary td { text-align: left; padding: .35em .5em .35em 0; border-bottom: 1px solid #dbe3f0; }
+.windway-pilot-summary p { margin: .35em 0; }

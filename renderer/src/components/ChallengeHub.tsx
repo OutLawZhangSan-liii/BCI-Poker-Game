@@ -1,6 +1,6 @@
 import { canResumePresentation } from "../theme/presentation";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CHALLENGE_MODES, challengeMetrics, rankChallenges, type ChallengeConfiguration, type ChallengeRecord, type ChallengeMode, type RankingStrategy } from "../../../desktop/main/challengeModel";
+import { challengeModes, CHALLENGE_MODES, challengeMetrics, rankChallenges, type ChallengeConfiguration, type ChallengeRecord, type ChallengeMode, type RankingStrategy } from "../../../desktop/main/challengeModel";
 import { GAME_PRESENTATION } from "../game/presentation";
 import "./ChallengeHub.css";
 
@@ -33,7 +33,7 @@ export function ChallengeEntry({ busy, error, active, canResume, onRankings, onR
   useEffect(() => { if (rules) heading.current?.focus(); }, [rules]);
   return <ChallengeDialog titleId="challenge-entry-title" busy={busy} open={active} onClose={onClose}>
     {!rules ? <form className="challenge-identity" onSubmit={event => { event.preventDefault(); if (studentId.trim() && name.trim()) setRules(true); }}>
-      <h2 id="challenge-entry-title">三关挑战</h2>
+      <h2 id="challenge-entry-title">两关挑战</h2>
       <label>学号<input name="studentId" type="text" maxLength={80} required value={studentId} onChange={e => setStudentId(e.target.value)} autoComplete="off" autoFocus /></label>
       <label>姓名<input name="participantName" type="text" maxLength={80} required value={name} onChange={e => setName(e.target.value)} autoComplete="off" /></label>
       <div className="challenge-entry-footer">
@@ -45,9 +45,9 @@ export function ChallengeEntry({ busy, error, active, canResume, onRankings, onR
       </div>
     </form> : <section className="challenge-brief-rules">
       <h2 id="challenge-entry-title" ref={heading} tabIndex={-1}>挑战规则</h2>
-      <p>简单 → 进阶 → 困难，每关10轮。</p>
+      <p>简单 → 进阶，每关10轮。</p>
       <p>注视比参考牌大、且最接近参考牌的一张候选牌，完成选牌。</p>
-      <p>每轮只识别一次；错误或拒识进入下一轮，连胜归零。完成三关后参与排名。</p>
+      <p>每轮只识别一次；错误或拒识进入下一轮，连胜归零。完成两关后参与排名。</p>
       {error && <p className="challenge-entry-error" role="alert">{error}</p>}
       <div className="challenge-dialog-actions"><button className="secondary" onClick={() => setRules(false)} disabled={busy}>返回</button><button onClick={() => onCreate(studentId.trim(), name.trim())} disabled={busy}>{busy ? "准备中…" : "开始挑战"}</button></div>
     </section>}
@@ -73,7 +73,7 @@ function Metrics({ record, mode }: { record: ChallengeRecord; mode?: ChallengeMo
 }
 function Breakdown({ record }: { record: ChallengeRecord }) {
   return <div className="challenge-table-scroll"><table className="challenge-table"><thead><tr><th>模式</th><th>完成</th><th>正确率</th><th>平均用时</th><th>拒识</th><th>连胜</th></tr></thead>
-    <tbody>{CHALLENGE_MODES.map(mode => { const m = challengeMetrics(record, mode); return <tr key={mode}><th>{GAME_PRESENTATION[mode].name}</th><td>{m.completed}/10</td><td>{percent(m.firstAccuracy)}</td><td>{seconds(m.meanMs)}</td><td>{m.rejected}</td><td>{m.longestStreak}</td></tr>; })}</tbody></table></div>;
+    <tbody>{challengeModes(record.configuration.ruleVersion).map(mode => { const m = challengeMetrics(record, mode); return <tr key={mode}><th>{GAME_PRESENTATION[mode].name}</th><td>{m.completed}/10</td><td>{percent(m.firstAccuracy)}</td><td>{seconds(m.meanMs)}</td><td>{m.rejected}</td><td>{m.longestStreak}</td></tr>; })}</tbody></table></div>;
 }
 export function ChallengeResults({ record, mode, records, restSeconds, onContinue, onRankings, onAgain, onHome }: {
   record: ChallengeRecord; mode: ChallengeMode; records: ChallengeRecord[]; restSeconds: number;
@@ -82,8 +82,8 @@ export function ChallengeResults({ record, mode, records, restSeconds, onContinu
   const complete = record.status === "completed";
   const rank = rankChallenges(records, "overall", record.configuration).find(r => r.record.id === record.id)?.rank;
   return <section className="game-table-results challenge-results" aria-labelledby="challenge-result-title">
-    <span className="eyebrow">{record.name} · {complete ? date(record.completedAt!) : "三关挑战"}</span>
-    <h2 id="challenge-result-title">{complete ? "三关挑战完成" : `${GAME_PRESENTATION[mode].name}模式完成`}</h2>
+    <span className="eyebrow">{record.name} · {complete ? date(record.completedAt!) : "两关挑战"}</span>
+    <h2 id="challenge-result-title">{complete ? "两关挑战完成" : `${GAME_PRESENTATION[mode].name}模式完成`}</h2>
     {complete && <p className="challenge-rank">本次综合排名 <strong>{rank === undefined ? "正在读取" : `第 ${rank} 名`}</strong></p>}
     <Metrics record={record} mode={complete ? undefined : mode} />
     <Breakdown record={record} /><ChallengeMetricNote />
@@ -123,10 +123,10 @@ export function ChallengeHub({ page, onPage, records, configuration, current, hi
     </header>
     {warnings.map(w => <p role="status" key={w}>{w}</p>)}
     {page === "resume" && <section className="challenge-resume" aria-label="未完成挑战">
-        {!unfinished.length && <div className="challenge-empty"><strong>暂无未完成的挑战</strong><p>开始新的三关挑战后，可在这里恢复进度。</p></div>}
+        {!unfinished.length && <div className="challenge-empty"><strong>暂无未完成的挑战</strong><p>开始新的两关挑战后，可在这里恢复进度。</p></div>}
         {unfinished.map(r => <article key={r.id}>
           <div className="challenge-resume-identity"><strong>{r.name}</strong><span>学号尾号 {r.studentId.slice(-4)} · {date(r.createdAt)}</span></div>
-          <span className="challenge-resume-progress">已完成 <strong>{challengeMetrics(r).completed}</strong> / 30 轮</span>
+          <span className="challenge-resume-progress">已完成 <strong>{challengeMetrics(r).completed}</strong> / {challengeModes(r.configuration.ruleVersion).length*10} 轮</span>
           <button className="secondary" disabled={busy || !compatible(r)} onClick={() => onResume(r.id)}>继续</button>
           {!compatible(r) && <small>历史配置与当前版本不同，保留记录</small>}</article>)}
       </section>}
@@ -137,13 +137,13 @@ export function ChallengeHub({ page, onPage, records, configuration, current, hi
           <p className="challenge-ranking-description">{strategy === "overall" ? "正确率优先，同分比较平均用时，再比较最长连胜。" : strategy === "accuracy" ? "按正确率排名，再比较拒识次数。" : strategy === "speed" ? "正确率达到70%方可上榜，比较正确轮次的平均识别用时。" : "按单关最长连胜排名，同分比较正确率和平均用时。"}</p>
         </div>
       </div>
-      {strategy === "speed" && current?.status === "completed" && challengeMetrics(current).firstCorrect < 21 && <p role="status">本次正确率 {percent(challengeMetrics(current).firstAccuracy)}，未达到速度榜70%的门槛；其他榜单仍保留本次成绩。</p>}
+      {strategy === "speed" && current?.status === "completed" && challengeMetrics(current).firstAccuracy < .7 && <p role="status">本次正确率 {percent(challengeMetrics(current).firstAccuracy)}，未达到速度榜70%的门槛；其他榜单仍保留本次成绩。</p>}
       <div className="challenge-list-heading"><h3>挑战成绩</h3><span>{rows.length} 次挑战{strategy === "speed" ? "达到门槛" : "已完成"}</span></div>
       {rows.length > 0 && <div className="challenge-table-scroll"><table className="challenge-table challenge-ranking-table"><thead><tr><th>名次</th><th>姓名</th><th>学号尾号</th><th>正确率</th><th>{strategy === "speed" ? "正确轮用时" : "平均用时"}</th><th>连胜</th><th>完成时间</th><th>详情</th></tr></thead><tbody>
         {rows.map(row => <LeaderboardRow key={row.record.id} row={row} speed={strategy === "speed"} highlight={row.record.id === highlightId} expanded={expanded === row.record.id} onToggle={() => setExpanded(expanded === row.record.id ? null : row.record.id)} />)}
       </tbody></table></div>}
       {!rows.length && <div className="challenge-empty" role="status"><strong>{strategy === "speed" ? "暂无达到门槛的成绩" : "暂无完整成绩"}</strong>
-        <p>{strategy === "speed" ? "速度榜要求正确率达到70%，其他成绩可在其余榜单查看。" : "完成三关后即可上榜。"}</p></div>}
+        <p>{strategy === "speed" ? "速度榜要求正确率达到70%，其他成绩可在其余榜单查看。" : "完成两关后即可上榜。"}</p></div>}
       <ChallengeMetricNote />
     </section>}
     </div>

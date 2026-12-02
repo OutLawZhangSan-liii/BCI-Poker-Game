@@ -52,7 +52,7 @@ if (!process.versions.electron) {
         controls: [...document.querySelectorAll(".game-settings-fold__trigger")].map(button => button.dataset.foldTrigger),
         profile: document.querySelector(".game-table-frame").dataset.classifier,
       })`);
-      assert.deepEqual(setup, { controls: ["mode", "length"], profile: "butterworth-trial-v1" });
+      assert.deepEqual(setup, { controls: ["mode", "length"], profile: "butterworth-prewarmed-v2" });
       checks.push(label);
     };
 

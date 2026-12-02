@@ -85,6 +85,10 @@ npm run test:python
 
 Electron 生命周期冒烟测试已验证窗口、preload、sidecar readiness 和退出清理，退出码为 0。
 
+## 纸飞机刺激标签
+
+纸飞机使用 `stimulus_trigger_onset`，与扑克牌共用 UDP 发标和 7110 回标检测。每次起飞或继续飞行的首帧发一次 `01 00`，记录在会话的 `markers.jsonl` 中，类型为 `paper_plane_stimulus_start`。记录包括首帧时刻、全局采样序号和是否为继续飞行。回标失败见 `events.jsonl` 的 `stimulus_trigger_failed`。
+
 ## 阶段 6：Renderer 数据链路
 
 - Renderer 通过 preload 获取临时连接信息，token 不进入 React state 或页面显示；
@@ -133,7 +137,7 @@ Renderer 真机验收：界面显示 1000 Hz、33 通道、每包 100 点；4 �
 - 新增基础 eTRCA 原型：按目标计算试次间可重复协方差、正则化空间滤波器和个体平均模板；原始 EEG 仍以 1000 Hz 落盘，模型模板降采样到 250 Hz；
 - eTRCA 模型训练完成后，Worker 在线决策自动从 FBCCA 基线切换到 `etraca-prototype 0.1.0`；FBCCA 保留为未校准后备；
 - 模型以 `calibration-model.json` 写入当前会话，保存算法版本、通道、采样率、每目标试次数、空间滤波器和模板；
-- marker 现在包含网关估算的 `markerSampleIndex`。Worker 在收到样本索引前暂存 EEG 数据包，收到后按全局样本索引裁切，避免直接把数据包边界当作刺激起点；
+- 扑克牌首帧使用 `card_stimulus_onset`。网关按设备路由选择本机网卡，从 UDP 7003 发送 `01 00` 到 `192.168.40.10:7003`，在 7110 原始 EEG 的 `TRIG` 上捕获 0→1，返回并记录该点的全局 `markerSampleIndex`（从 0 开始）。同一轮只发送一次。等待回标最多 2 秒，超时后需重开采集，防止迟到的回标串入下一轮。失败见 `events.jsonl` 的 `card_trigger_failed`。普通 `stimulus_marker` 仍按包到达时间估算。Worker 暂存回标前抵达的数据，按返回的采样序号从包内截取。
 - WebSocket 新增 `calibration_model` 命令，并继续将模型、marker、决策与原始 EEG 绑定到同一会话。
 
 阶段 9 真机工程验收：完成左右目标各 2 次、共 4 个固定 4 秒校准试次，随后训练模型并运行一次在线识别；会话共记录 415 个 EEG 帧、每通道 41500 点、10 条 marker，5 个刺激开始 marker 均包含递增的样本索引。模型包含 2/2 个目标试次、2 个空间滤波器和 2 个模板，在线决策的分类器名称成功切换为 `etraca-prototype`，页面无错误。

@@ -1,7 +1,9 @@
 /** Pure challenge rules shared by the renderer, persistence validation and tests. */
-export const CHALLENGE_RULE_VERSION = "three-stage-v1-no-retry";
-export const CHALLENGE_MODES = ["simple", "difficult1", "difficult2"] as const;
-export type ChallengeMode = typeof CHALLENGE_MODES[number];
+const LEGACY_RULE = "three-stage-v1-no-retry";
+export const CHALLENGE_RULE_VERSION = "two-stage-trig-v2";
+export type ChallengeMode = "simple" | "difficult1" | "difficult2";
+export const CHALLENGE_MODES: ChallengeMode[] = ["simple", "difficult1"];
+export function challengeModes(rule: string): ChallengeMode[] { return rule === LEGACY_RULE ? ["simple","difficult1","difficult2"] : CHALLENGE_MODES; }
 export type RankingStrategy = "overall" | "accuracy" | "speed" | "streak";
 export interface ChallengeConfiguration { ruleVersion: string; classifier: string; stimulus: string; }
 export interface ChallengeCard { rank: number; suit: "♠" | "♥" | "♣" | "♦"; }
@@ -59,9 +61,9 @@ export function challengeMetrics(record: ChallengeRecord, mode?: ChallengeMode):
 }
 export function rankChallenges(records: ChallengeRecord[], strategy: RankingStrategy, configuration: ChallengeConfiguration): RankedChallenge[] {
   const key = JSON.stringify(configuration);
-  const rows = records.filter(r => r.status === "completed" && groupKey(r) === key && challengeMetrics(r).completed === 30)
+  const rows = records.filter(r => r.status === "completed" && groupKey(r) === key && challengeMetrics(r).completed === challengeModes(r.configuration.ruleVersion).length*10)
     .map(record => ({ record, metrics: challengeMetrics(record), rank: 0 }))
-    .filter(row => strategy !== "speed" || row.metrics.firstCorrect >= 21);
+    .filter(row => strategy !== "speed" || row.metrics.firstAccuracy >= .7);
   const compare = (a: RankedChallenge, b: RankedChallenge) => {
     const x = a.metrics, y = b.metrics;
     if (strategy === "accuracy") return y.firstCorrect - x.firstCorrect || y.correct - x.correct || x.rejected - y.rejected;
@@ -87,7 +89,7 @@ export function finishAttempt(record: ChallengeRecord, attemptId: string, result
   if (result.outcome === "pending") throw new Error("尝试尚未结束");
   Object.assign(attempt, result, { elapsedMs: result.outcome === "invalid" ? null : result.endedMs! - result.firstFrameMs! });
   const completed = challengeMetrics(next).completed;
-  if (completed === 30) { next.status = "completed"; next.completedAt = new Date(now).toISOString(); next.restUntil = 0; }
+  if (completed === challengeModes(next.configuration.ruleVersion).length*10) { next.status = "completed"; next.completedAt = new Date(now).toISOString(); next.restUntil = 0; }
   else if (isRoundComplete(round!) && completed % 10 === 0) next.restUntil = now + 30_000;
   next.updatedAt = new Date(now).toISOString();
   validateChallenge(next); return next;
@@ -112,13 +114,13 @@ export function validateChallenge(value: unknown): asserts value is ChallengeRec
   check([r.createdAt, r.updatedAt].every(x => typeof x === "string" && Number.isFinite(Date.parse(x))), "日期");
   check(r.configuration && Object.keys(r.configuration).sort().join() === "classifier,ruleVersion,stimulus", "配置");
   check(Object.values(r.configuration).every(x => typeof x === "string" && x.length > 0 && x.length <= 30000), "配置内容");
-  check(r.configuration.ruleVersion === CHALLENGE_RULE_VERSION, "规则版本");
-  check(Array.isArray(r.rounds) && r.rounds.length <= 30, "轮数");
+  check([CHALLENGE_RULE_VERSION, LEGACY_RULE].includes(r.configuration.ruleVersion), "规则版本");
+  check(Array.isArray(r.rounds) && r.rounds.length <= challengeModes(r.configuration.ruleVersion).length*10, "轮数");
   const ids = new Set<string>(), trials = new Set<string>();
   const card = (c: ChallengeCard) => c && Number.isInteger(c.rank) && c.rank >= 1 && c.rank <= 13 && ["♠", "♥", "♣", "♦"].includes(c.suit);
   r.rounds.forEach((round, i) => {
     const count = [2, 4, 6][Math.floor(i / 10)];
-    check(round && round.mode === CHALLENGE_MODES[Math.floor(i / 10)] && round.index === i % 10, "关卡顺序");
+    check(round && round.mode === challengeModes(r.configuration.ruleVersion)[Math.floor(i / 10)] && round.index === i % 10, "关卡顺序");
     check(i === 0 || isRoundComplete(r.rounds[i - 1]), "上一轮尚未完成");
     check(card(round.reference) && Array.isArray(round.candidates) && round.candidates.length === count && round.candidates.every(card), "手牌");
     const eligible = round.candidates.map(c => c.rank).filter(x => x > round.reference.rank);
@@ -142,7 +144,7 @@ export function validateChallenge(value: unknown): asserts value is ChallengeRec
       }
     });
   });
-  const completed = r.rounds.filter(isRoundComplete).length === 30;
+  const completed = r.rounds.filter(isRoundComplete).length === challengeModes(r.configuration.ruleVersion).length*10;
   check(completed === (r.status === "completed") && (completed ? typeof r.completedAt === "string" && Number.isFinite(Date.parse(r.completedAt)) : r.completedAt === null), "完成状态");
 }
 

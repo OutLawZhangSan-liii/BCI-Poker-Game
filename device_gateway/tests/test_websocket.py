@@ -40,6 +40,10 @@ class FakeController:
         self.markers.append(marker)
         return {"markerSampleIndex": "100", "gatewayMonotonicNs": 1}
 
+    def card_stimulus_onset(self, marker):
+        self.markers.append(marker)
+        return {"alignmentSource": "7110-TRIG", "markerSampleIndex": "123"}
+
     def bci_decision(self, decision):
         self.decisions.append(decision)
 
@@ -135,6 +139,13 @@ class WebSocketGatewayTests(unittest.TestCase):
             self.assertTrue(marker_result["ok"])
             self.assertEqual(self.controller.markers[-1]["markerType"], "stimulus_start")
             self.assertEqual(marker_result["data"]["markerSampleIndex"], "100")
+
+            send_json(connection, {"type": "stimulus_trigger_onset", "requestId": "m2", "sessionId": session_id,
+                                   "markerType": "paper_plane_stimulus_start"})
+            trigger_result = json.loads(receive_frame(connection, require_mask=False).payload)
+            self.assertTrue(trigger_result["ok"])
+            self.assertEqual(self.controller.markers[-1]["markerType"], "paper_plane_stimulus_start")
+            self.assertEqual(trigger_result["data"], {"alignmentSource": "7110-TRIG", "markerSampleIndex": "123"})
 
             send_json(connection, {"type": "bci_decision", "requestId": "d1", "sessionId": session_id, "trialId": "trial-1", "rejected": True})
             decision_result = json.loads(receive_frame(connection, require_mask=False).payload)

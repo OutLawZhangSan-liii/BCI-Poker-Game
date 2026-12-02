@@ -1,9 +1,11 @@
-import { WindwayGame } from "./game/windway/WindwayGame";
-import { DEFAULT_GAME_CLASSIFIER, savedGameClassifier, gameClassifierConfiguration, gameClassifierIdentity, gameClassifierPolicy, type GameClassifierProfile } from "./bci/signal/gameClassifier";
+import { PairedTraining, PAIRED_PROTOCOL, modelKey, type Decoder, type Level } from "./bci/PairedTraining";
+import { WindwayGame, type FlightTriggerMarker } from "./game/windway/WindwayGame";
+import type { FlightTriggerReply } from "./game/windway/triggerAlignment";
+import { gameClassifierPolicy, type GameClassifierProfile } from "./bci/signal/gameClassifier";
 import { applyPresentation, titleBarAppearance, PRESENTATION_VERSION, CARD_SET_VERSION, GAME_SIZE_PROFILE, challengeTargetSize, challengeAppearance, challengePresentation, challengeRasterQuality, challengeCardSet, canResumePresentation } from "./theme/presentation";
 import { CURRENT_RASTER_QUALITY } from "./bci/stimulus/renderBudget";
 import { ANALYSIS_LEADS, missingAnalysisLeads } from "./bci/signal/leads";
-import { StrictMode, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { StrictMode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
 import { GatewayClient, type CommandResult } from "./bci/gatewayClient";
 import { type EegChunk } from "./bci/protocol";
@@ -99,7 +101,16 @@ const buildTeachingTargets = (frequencies: number[], count: number, fillLayout =
 applyPresentation(PRESENTATION_VERSION);
 
 function App() {
+  const [trainingOpen,setTrainingOpen]=useState(false);
+  const [decoder,setDecoder]=useState<Decoder>("FBCCA");
+  const [modelRevision,setModelRevision]=useState(0);
   const windwayPackets = useRef<((chunk: EegChunk | null) => void) | null>(null);
+  const requestFlightTrigger = useCallback(async (marker: FlightTriggerMarker) => {
+    const { data } = await clientRef.current.command<FlightTriggerReply>("stimulus_trigger_onset", {
+      ...marker, markerType: "paper_plane_stimulus_start", source: "paper-plane",
+    });
+    return data;
+  }, []);
   const [windwayBusy, setWindwayBusy] = useState(false);
   const clientRef = useRef(new GatewayClient());
   const lastSequence = useRef<bigint | null>(null);
@@ -156,7 +167,7 @@ function App() {
   const linkStatsRef = useRef<LinkStats>(emptyStats);
   const [error, setError] = useState<string | null>(null);
   const [trialStage, setTrialStage] = useState<TrialStage>("ready");
-  const [trialResult, setTrialResult] = useState("尚未开始");
+  const [trialResult, setTrialResult] = useState("等待开始");
   const [displayRefreshRateHz, setDisplayRefreshRateHz] = useState<number | null>(null);
   const [modelSaving, setModelSaving] = useState(false);
   const [gameVisualTargets, setGameVisualTargets] = useState(() => gameStimulusTemplateForMode("simple").targets);
@@ -189,22 +200,25 @@ function App() {
   const challengeActionRef = useRef(false);
   const challengeAttemptRef = useRef<string | null>(null);
   const gameFirstFrameRef = useRef<number | null>(null);
+  const gameFrameStartRef = useRef<((timestamp: number) => void) | null>(null);
   const challengeSessionRef = useRef<ChallengeSession | null>(null);
   if (!challengeSessionRef.current) challengeSessionRef.current = new ChallengeSession(
     record => window.brainGameDesktop.saveChallenge(record),
     record => { setChallengeRecord(record); setChallengeRecords(previous => [record, ...previous.filter(r => r.id !== record.id)]); },
     setChallengeSaveError, record => recoverChallenge(record, "保存中断，重新准备当前轮"));
-  const classifierFingerprint = (profile: GameClassifierProfile) => gameClassifierConfiguration(profile, properties?.sample_rate_hz ?? 250, challengeSimulation, GAME_STIMULUS_MS, GAME_ANALYSIS_GRACE_MS, ONLINE_WINDOW_SECONDS);
+  const selectedModel = (count: Level) => localStorage.getItem(modelKey(count))?.trim() || "";
+  const pairedFingerprint = JSON.stringify({protocol:PAIRED_PROTOCOL,decoder,fs:properties?.sample_rate_hz ?? 250, simulation:challengeSimulation,
+    ...(decoder==="eTRCA" ? {models: [selectedModel(2),selectedModel(4)]} : {})});
   const challengeConfiguration = useMemo<ChallengeConfiguration>(() => ({
     ruleVersion: CHALLENGE_RULE_VERSION,
-    classifier: classifierFingerprint(DEFAULT_GAME_CLASSIFIER),
+    classifier: pairedFingerprint,
     stimulus: JSON.stringify({ gameSizeProfile: GAME_SIZE_PROFILE, presentationVersion: PRESENTATION_VERSION, cardSetVersion: CARD_SET_VERSION, rasterQuality: CURRENT_RASTER_QUALITY, timing: STIMULUS_TIMING_VERSION, brightness: CARD_FACE_BRIGHTNESS_VERSION,
       geometry: SIMPLE_STIMULUS_GEOMETRY, templates: CHALLENGE_MODES.map(gameStimulusTemplateForMode),
       baseline: .5, amplitude: .45, depth: 1, appearance: "card-face", observations: CHALLENGE_MODES.map(mode => GAME_PRESENTATION[mode].observationMs),
       countdownSeconds: GAME_COUNTDOWN_SECONDS, roundsPerMode: 10 }),
-  }), [properties?.sample_rate_hz]);
+  }), [pairedFingerprint,modelRevision]);
   const canResumeGameChallenge = (record: ChallengeRecord) => {
-    try { return canResumePresentation(record.configuration, {...challengeConfiguration,classifier:classifierFingerprint(savedGameClassifier(record.configuration.classifier))}); } catch { return false; }
+    return canResumePresentation(record.configuration, challengeConfiguration);
   };
   const reloadChallenges = async () => {
     const result = await window.brainGameDesktop.listChallenges();
@@ -279,7 +293,7 @@ function App() {
 
   const selectGameMode = (mode: GameMode) => {
     if (gameRunning || trialStage !== "ready") return;
-    if (mode !== "simple" && mode !== "difficult1" && mode !== "difficult2") return;
+    if (mode !== "simple" && mode !== "difficult1") return;
     const template = gameStimulusTemplateForMode(mode);
     setGameMode(mode);
     // Keep the idle preview and the formal round on the same authoritative
@@ -463,7 +477,7 @@ function App() {
   useEffect(() => {
     if (!challengeSimulation) return;
     sessionIdRef.current = "isolated-challenge-simulation";
-    setProperties({ acquisition_status: 1, sample_rate_hz: 250, samples_per_packet: 100, channel_count: 4, lead_names: [...ANALYSIS_LEADS] });
+    setProperties({ acquisition_status: 1, sample_rate_hz: 250, samples_per_packet: 100, channel_count: 5, lead_names: [...ANALYSIS_LEADS, "TRIG"] });
     setConnected(true); setAcquiring(true); setActiveSessionId(sessionIdRef.current);
   }, []);
 
@@ -759,7 +773,7 @@ function App() {
     return true;
   };
   const gamePresentation = challengeRecord ? challengePresentation(challengeRecord.configuration.stimulus) : PRESENTATION_VERSION;
-  const activeGameClassifier = challengeRecord ? savedGameClassifier(challengeRecord.configuration.classifier) : DEFAULT_GAME_CLASSIFIER;
+  const activeGameClassifier = PAIRED_PROTOCOL;
   const gameAppearance = challengeRecord ? challengeAppearance(challengeRecord.configuration.stimulus) : "card-face";
   const gameTargetSize = challengeRecord ? challengeTargetSize(challengeRecord.configuration.stimulus) : GAME_SIZE_PROFILE;
   const gameCardSet = challengeRecord ? challengeCardSet(challengeRecord.configuration.stimulus) : CARD_SET_VERSION;
@@ -776,9 +790,9 @@ function App() {
       .catch(cause => console.error("窗口按钮颜色同步失败", cause));
   }, [activePresentation, floatingModalOpen]);
   const gameRasterQuality = challengeRecord ? challengeRasterQuality(challengeRecord.configuration.stimulus) : CURRENT_RASTER_QUALITY;
-  const sendGameMarker = (payload: Record<string, unknown>) => challengeSimulation
-    ? Promise.resolve({ data: { markerSampleIndex: "0" } })
-    : clientRef.current.command<{ markerSampleIndex: string }>("stimulus_marker", { presentationVersion: gamePresentation, cardSetVersion: gameCardSet, gameSizeProfile: gameTargetSize, rasterQuality: gameRasterQuality, classifierProfile: activeGameClassifier, classifierName: gameClassifierIdentity(activeGameClassifier).name, targetAppearance: gameAppearance, stimulusFootprint: gameAppearance === "card-face" ? "card" : "seat", brightnessMethod: gameAppearance === "card-face" ? CARD_FACE_BRIGHTNESS_VERSION : "42+178*luminance-v1", ...payload });
+  const sendGameMarker = (payload: Record<string, unknown>, command: "stimulus_marker" | "card_stimulus_onset" = "stimulus_marker") => challengeSimulation
+    ? Promise.resolve({ data: { markerSampleIndex: "0", alignmentSource: "simulation" } })
+    : clientRef.current.command<{ markerSampleIndex: string; alignmentSource?: string }>(command, { presentationVersion: gamePresentation, cardSetVersion: gameCardSet, gameSizeProfile: gameTargetSize, rasterQuality: gameRasterQuality, classifierProfile: activeGameClassifier, classifierName: decoder, targetAppearance: gameAppearance, stimulusFootprint: gameAppearance === "card-face" ? "card" : "seat", brightnessMethod: gameAppearance === "card-face" ? CARD_FACE_BRIGHTNESS_VERSION : "42+178*luminance-v1", ...payload });
   const challengeAction = async (action: () => Promise<void>) => {
     if (challengeActionRef.current) return;
     challengeActionRef.current = true; setChallengeBusy(true); setError(null);
@@ -843,6 +857,16 @@ function App() {
     setGameVisualTargets(template.targets.map((target, index) => ({ ...target, label: cardLabel(round.candidates[index]) })));
     setTrialResult(GAME_PRESENTATION[gameMode].rule);
     setTrialStage("dealing"); await (challengeSimulation ? wait(1) : waitForDealComplete()); if (!stillCurrent()) return;
+    const sessionId = sessionIdRef.current;
+    if (!sessionId || document.hidden) { cancelGameTrialForDisplay("EEG 或显示尚未就绪"); return; }
+    const trialId = crypto.randomUUID();
+    const count:Level = gameMode==="simple" ? 2 : 4;
+    const modelId = selectedModel(count);
+    if (!challengeSimulation) {
+      if (decoder==="eTRCA" && !modelId) throw new Error("请先训练或载入本人当前难度的 eTRCA 模型");
+      await clientRef.current.command("paired_prepare",{sessionId,count,modelId});
+      if (!stillCurrent()) return;
+    }
     setTrialStage("preview"); await wait(challengeSimulation ? 1 : GAME_PRESENTATION[gameMode].observationMs); if (!stillCurrent()) return;
     setTrialStage("countdown");
     for (let seconds = challengeSimulation ? 0 : GAME_COUNTDOWN_SECONDS; seconds > 0; seconds--) {
@@ -850,11 +874,9 @@ function App() {
       await wait(1000); if (!stillCurrent()) return;
     }
     setGameCountdown(0);
-    const sessionId = sessionIdRef.current;
-    if (!sessionId || document.hidden) { cancelGameTrialForDisplay("EEG 或显示尚未就绪"); return; }
+    if (sessionIdRef.current !== sessionId || document.hidden) { cancelGameTrialForDisplay("EEG 或显示尚未就绪"); return; }
     const targets = template.targets.map((target, index) => ({ ...target, label: cardLabel(round.candidates[index]) }));
     setGameSelectedIndex(null);
-    const trialId = crypto.randomUUID();
     if (challenge) {
       const attemptId = crypto.randomUUID(); challengeAttemptRef.current = attemptId;
       await challengeSessionRef.current!.mutate(r => {
@@ -864,39 +886,72 @@ function App() {
       });
       if (!stillCurrent()) return;
     }
-    if (!challengeSimulation) configureSignalWorker(properties!, targets.map(target => target.frequencyHz), false, false, GAME_STIMULUS_MS / 1000, activeGameClassifier);
     const onsetMs = performance.now();
     gameFirstFrameRef.current = challengeSimulation ? onsetMs : null;
-    const trial: GameEegTrial = { classifierName: gameClassifierIdentity(activeGameClassifier).name, sessionId, trialId, frequencies: targets.map(target => target.frequencyHz), onsetMs, sampleRateHz: properties!.sample_rate_hz };
+    const trial: GameEegTrial = { classifierName: decoder, sessionId, trialId, frequencies: targets.map(target => target.frequencyHz), onsetMs, logicalStartMs: onsetMs, sampleRateHz: properties!.sample_rate_hz };
     gameEegTrialRef.current = trial; gameMarkerTrialRef.current = trial; gameTimingPendingRef.current = false;
     gameLastDataAtRef.current = onsetMs;
     stimulusEndReasonRef.current = "game_stimulus_deadline";
-    if (!challengeSimulation) workerRef.current?.postMessage({ type: "start_trial", sessionId, trialId: trial.trialId } satisfies WorkerInput);
     const choice = new Promise<number | null>(resolve => { gameChoiceResolverRef.current = resolve; });
-    setGameOnsetMs(onsetMs); setTrialStage("stimulus"); setTrialResult("采集中 · 请注视所选牌");
-    void sendGameMarker({ markerType: "stimulus_start", presentationVersion: gamePresentation, sessionId, trialId: trial.trialId,
-      rendererPerformanceMs: onsetMs, plannedRefreshRateHz: refreshRate, luminanceBaseline: .5, modulationAmplitude: .45,
+    let triggerSampleIndex: string | null = null;
+    const startMarker = { markerType: "stimulus_start", presentationVersion: gamePresentation, sessionId, trialId: trial.trialId,
+      logicalStimulusStartMs: onsetMs, plannedRefreshRateHz: refreshRate, luminanceBaseline: .5, modulationAmplitude: .45,
       trialKind: "online", cuedTargetIndex: null, activeTargetIds: targets.map(target => target.id),
       stimulusGeometry: { ...SIMPLE_STIMULUS_GEOMETRY, layout: template.layout, referenceX: template.referenceX, referenceY: template.referenceY },
       responsiveStimulusGeometry: gameGeometryRef.current,
       modulatedRegionGeometry: gameGeometryRef.current?.targets.map(t => gameAppearance === "card-face" ? t.card : t.ring),
-      stimulusFrequencyVersion: gameMode === "simple" ? SIMPLE_STIMULUS_FREQUENCY.version : `${template.layout}-frequency-v1`,
-      stimulusTimingVersion: STIMULUS_TIMING_VERSION, analysisWindowSeconds: ONLINE_WINDOW_SECONDS,
-      classifierVersion: gameClassifierIdentity(activeGameClassifier).version, filterMode: activeGameClassifier === "butterworth-trial-v1" ? "continuous-butterworth-sos" : "continuous-fir", filterWarmupSamples: FBCCA_FILTER_WARMUP_SAMPLES,
-      decisionPolicyVersion: activeGameClassifier === "butterworth-trial-v1" ? "butterworth-raw-share025-margin008-v1" : FBCCA_POLICY_VERSION, decisionPolicy: gameClassifierPolicy(activeGameClassifier,targets.length),
+      stimulusFrequencyVersion: PAIRED_PROTOCOL, pairedProtocol: PAIRED_PROTOCOL,
+      stimulusTimingVersion: STIMULUS_TIMING_VERSION, analysisWindowSeconds: 2,
+      classifierVersion: PAIRED_PROTOCOL, filterMode:"causal-butterworth-6-32-notch-48-52",
+      filterWarmupSamples:Math.round(.2*properties!.sample_rate_hz), analysisOnsetSeconds:.2,
+      controlOnsetSeconds:.14, filterWarmupReference:"before-TRIG", modelId,
       gameMode, roundNumber: gameRoundNumber + 1, retry: false, challengeId: challenge?.id, challengeRuleVersion: challenge?.configuration.ruleVersion,
       referenceCard: round.reference, candidateCards: round.candidates, correctIndex: round.correctIndex,
-      targets: targets.map(({ id, label, frequencyHz, phaseRad, x, y }) => ({ id, label, frequencyHz, phaseRad, x, y })) })
-      .then(result => { if (gameEegTrialRef.current === trial) workerRef.current?.postMessage({ type: "set_trial_marker", sessionId, trialId: trial.trialId, firstSampleIndex: result.data.markerSampleIndex } satisfies WorkerInput); })
-      .catch(() => { if (gameEegTrialRef.current === trial) gameAbortRef.current("EEG 刺激标记失败，本轮已取消"); });
-    gameStimulusTimerRef.current = window.setTimeout(() => {
-      gameStimulusTimerRef.current = null;
-      if (gameEegTrialRef.current === trial) { setTrialStage("analyzing"); setTrialResult("分析中"); }
-    }, Math.max(0, onsetMs + GAME_STIMULUS_MS - performance.now()));
+      targets: targets.map(({ id, label, frequencyHz, phaseRad, x, y }) => ({ id, label, frequencyHz, phaseRad, x, y })) };
+    if (!challengeSimulation) {
+      gameStimulusTimerRef.current = window.setTimeout(() => {
+        if (gameEegTrialRef.current === trial) gameAbortRef.current("未绘制刺激首帧，本轮已取消");
+      }, 1500);
+      gameFrameStartRef.current = firstFrameMs => {
+        if (gameEegTrialRef.current !== trial) return;
+        gameFrameStartRef.current = null;
+        gameFirstFrameRef.current = firstFrameMs;
+        trial.onsetMs = firstFrameMs;
+        void sendGameMarker({ ...startMarker, rendererPerformanceMs: firstFrameMs }, "card_stimulus_onset")
+          .then(async ({ data }) => {
+            if (gameEegTrialRef.current !== trial) return;
+            if (data.alignmentSource !== "7110-TRIG" || !/^\d+$/.test(data.markerSampleIndex)) {
+              throw new Error("网关未返回有效的 TRIG 采样序号");
+            }
+            triggerSampleIndex = data.markerSampleIndex;
+            const result=await clientRef.current.command<{choices:Partial<Record<Decoder,number|null>>}>("paired_capture",
+              {sessionId,trialId,count,modelId,role:"game",label:round.correctIndex});
+            if (gameEegTrialRef.current!==trial) return;
+            const choice=result.data.choices[decoder] ?? null;
+            await clientRef.current.command("paired_commit",{sessionId,trialId,count});
+            if (gameEegTrialRef.current===trial) gameChoiceResolverRef.current?.(choice);
+          })
+          .catch(cause => {
+            if (gameEegTrialRef.current === trial) gameAbortRef.current(`EEG 未对齐，本轮已取消：${(cause as Error).message}`);
+          });
+        setGameOnsetMs(firstFrameMs);
+        window.clearTimeout(gameStimulusTimerRef.current!);
+        gameStimulusTimerRef.current = window.setTimeout(() => {
+          if (gameEegTrialRef.current !== trial) return;
+          setTrialStage("analyzing"); setTrialResult("分析中");
+          gameStimulusTimerRef.current = window.setTimeout(() => {
+            if (gameEegTrialRef.current !== trial) return;
+            if (triggerSampleIndex === null) gameAbortRef.current("未收到 TRIG 回标，本轮已取消");
+            else gameChoiceResolverRef.current?.(null);
+          }, Math.max(0, firstFrameMs + GAME_STIMULUS_MS + GAME_ANALYSIS_GRACE_MS - performance.now()));
+        }, Math.max(0, firstFrameMs + GAME_STIMULUS_MS - performance.now()));
+      };
+    }
+    setTrialStage("stimulus"); setTrialResult("采集中 · 请注视所选牌");
     const simulationOrdinal = challenge ? challengeMetrics(challenge).completed : gameRoundNumber;
     const selected = challengeSimulation
       ? await wait(12).then(() => simulationOrdinal % 7 === 0 ? null : simulationOrdinal % 5 === 0 ? (round.correctIndex + 1) % round.candidates.length : round.correctIndex)
-      : await Promise.race([choice, wait(Math.max(0, onsetMs + GAME_STIMULUS_MS + GAME_ANALYSIS_GRACE_MS - performance.now())).then(() => null)]);
+      : await choice;
     gameChoiceResolverRef.current = null;
     if (!stillCurrent()) return;
     if (gameStimulusTimerRef.current !== null) window.clearTimeout(gameStimulusTimerRef.current);
@@ -907,9 +962,9 @@ function App() {
     const recordGameResult = (outcome: "correct" | "incorrect" | "rejected", totalScore: number) => {
       return sendGameMarker({ markerType: "game_result", sessionId, trialId: trial.trialId,
         gameMode, roundNumber: gameRoundNumber + 1, selectedIndex: selected, correctIndex: round.correctIndex,
-        outcome, decisionTimeMs: decisionTime, totalScore, challengeId: challenge?.id, challengeAttemptId: challengeAttemptRef.current,
+        outcome, triggerSampleIndex, decisionTimeMs: decisionTime, totalScore, challengeId: challenge?.id, challengeAttemptId: challengeAttemptRef.current,
         referenceCard: round.reference, candidateCards: round.candidates,
-        source: "real-eeg-fbcca", attentionConfirmed: false });
+        source: decoder, pairedProtocol: PAIRED_PROTOCOL, attentionConfirmed: false });
     };
     gameEegTrialRef.current = null; gameLastDataAtRef.current = 0;
     workerRef.current?.postMessage({ type: "stop_trial" } satisfies WorkerInput);
@@ -966,6 +1021,7 @@ function App() {
     if (!gameRunningRef.current) return;
     formalTrialGenerationRef.current += 1;
     resolveDealComplete();
+    gameFrameStartRef.current = null;
     gameChoiceResolverRef.current?.(null);
     gameChoiceResolverRef.current = null;
     gameEegTrialRef.current = null; gameLastDataAtRef.current = 0;
@@ -997,13 +1053,13 @@ function App() {
     void clientRef.current.command("stimulus_marker", { markerType: "stimulus_end", presentationVersion: gamePresentation, cardSetVersion: gameCardSet, gameSizeProfile: gameTargetSize, rasterQuality: gameRasterQuality, sessionId: trial.sessionId, trialId: trial.trialId,
       rendererPerformanceMs: Math.min(performance.now(), trial.onsetMs + GAME_STIMULUS_MS),
       durationMs: Math.min(GAME_STIMULUS_MS, performance.now() - trial.onsetMs), endReason: stimulusEndReasonRef.current,
-      ...frameStats, logicalStimulusStartMs: trial.onsetMs }).catch(cause => setError((cause as Error).message));
+      ...frameStats, logicalStimulusStartMs: trial.logicalStartMs }).catch(cause => setError((cause as Error).message));
   };
   const onGameTimingDisruption = (warning: boolean, invalidate: boolean) => {
     const trial = gameEegTrialRef.current; if (!trial) return;
     if (invalidate) {
-      gameTimingPendingRef.current = true;
-      workerRef.current?.postMessage({ type: "invalidate_stimulus_window", sessionId: trial.sessionId, trialId: trial.trialId, revision: ++gameTimingRevisionRef.current } satisfies WorkerInput);
+      cancelGameTrialForDisplay("本轮固定取窗内显示时序异常，请重做");
+      return;
     }
     if (warning) setTrialResult("请注视所选牌 · 显示不稳定");
   };
@@ -1186,13 +1242,14 @@ function App() {
       </aside>
       </div>
     </article>}
-    {appView === "windway" && <WindwayGame onBusy={setWindwayBusy} packets={windwayPackets} sessionId={connected && acquiring ? activeSessionId : null} leads={properties?.lead_names} rate={properties?.sample_rate_hz} />}
-    {appView === "game" && <section className={`game-workspace ${gameRunning || gameFinished ? "game-focus" : ""} ${gameRunning ? "game-live" : ""}`} aria-label="游戏工作区">
+    {appView === "windway" && <WindwayGame onBusy={setWindwayBusy} packets={windwayPackets} requestTrigger={requestFlightTrigger} sessionId={connected && acquiring ? activeSessionId : null} leads={properties?.lead_names} rate={properties?.sample_rate_hz} />}
+    {appView === "game" && trainingOpen && <PairedTraining client={clientRef.current} sessionId={activeSessionId} initialCount={gameMode==="simple"?2:4} onClose={()=>{setTrainingOpen(false);setModelRevision(v=>v+1);}}/>}
+    {appView === "game" && !trainingOpen && <section className={`game-workspace ${gameRunning || gameFinished ? "game-focus" : ""} ${gameRunning ? "game-live" : ""}`} aria-label="游戏工作区">
       {!gameRunning && !gameFinished && <div className="game-console game-console--setup" aria-label="游戏控制台">
         <GameSettingsFold mode={gameMode} length={selectedGameLength} lengthDisabled={restSeconds > 0} onMode={selectGameMode} onLength={setSelectedGameLength} />
-        <span className="game-setup-status" role="status">等待开始</span>
+        <div className="game-setup-status"><span>{gameConsoleStatus}</span> · <label>识别 <select value={decoder} onChange={e=>setDecoder(e.target.value as Decoder)}><option>FBCCA</option><option>eTRCA</option></select></label> <button onClick={()=>setTrainingOpen(true)}>训练与验证</button></div>
         <div className="game-console__actions game-console__actions--challenge">
-          <button className="secondary game-console__challenge" onClick={() => changeGamePage("challenge")} disabled={challengeBusy || Boolean(challengeSaveError) || restSeconds > 0}><svg className="paper-action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 10 .4-.6 6.8c-.4 5-8.3 5.2-8.8-.1L7 4Zm.4 2H3.5c-.6 4 1.2 6 4.2 6M17 6h3.5c.5 3.8-1 5.7-4 6M12 15v5m-4 1 8-.3" /></svg>三关挑战</button>
+          <button className="secondary game-console__challenge" onClick={() => changeGamePage("challenge")} disabled={challengeBusy || Boolean(challengeSaveError) || restSeconds > 0}><svg className="paper-action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 10 .4-.6 6.8c-.4 5-8.3 5.2-8.8-.1L7 4Zm.4 2H3.5c-.6 4 1.2 6 4.2 6M17 6h3.5c.5 3.8-1 5.7-4 6M12 15v5m-4 1 8-.3" /></svg>两关挑战</button>
           <button className="secondary game-console__rules" onClick={openGameRules} disabled={challengeBusy || Boolean(challengeSaveError)}><svg className="paper-action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5C9 3 5 3 2.5 4l.5 15c3-1 6-1 9 1 3-2 6-2 9-1l.5-15C19 3 15 3 12 5Zm0 0v15M5 8l4 .5M5 12l4 .5m6-4 4-.5m-4 4 4-.5" /></svg>规则</button>
           {restSeconds > 0 && <small role="status">休息 {restSeconds} 秒</small>}
         </div>
@@ -1205,7 +1262,7 @@ function App() {
             modulationDepth={1}
             onFrameStats={onGameFrameStats} onDealComplete={resolveDealComplete}
             onGeometryChange={snapshot => { gameGeometryRef.current = snapshot; }}
-            onFirstFrame={timestamp => { if (gameEegTrialRef.current) gameFirstFrameRef.current = timestamp; }}
+            onFirstFrame={timestamp => gameFrameStartRef.current?.(timestamp)}
             onTimingDisruption={onGameTimingDisruption} onTimingFault={() => cancelGameTrialForDisplay("刺激严重或持续丢帧，本轮已取消")}
             onResizeWhileActive={() => cancelGameTrialForDisplay()}
             onTargetClick={undefined} />

@@ -7,6 +7,7 @@ name = "brain-game-device-gateway"
 version = "0.1.0"
 description = "Replaceable device communication layer for the Brain Game desktop app"
 requires-python = ">=3.9"
+dependencies = ["numpy>=1.22", "scipy>=1.8"]
 
 [tool.pytest.ini_options]
 testpaths = ["device_gateway/tests"]

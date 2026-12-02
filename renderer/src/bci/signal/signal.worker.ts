@@ -1,5 +1,5 @@
 import { ContinuousButterworthBank } from "./butterworth";
-import { gameClassifierIdentity } from "./gameClassifier";
+import { gameClassifierIdentity, PREWARMED_GAME_SCORING_OFFSET_SAMPLES, usesButterworth } from "./gameClassifier";
 import { ANALYSIS_LEADS, analysisChannelIndices, DEFAULT_DISPLAY_LEAD } from "./leads";
 import { ReusableSpectrum } from "../../teaching/reusableSpectrum";
 import { ObservationFilter, observationFilterInfo } from "../../teaching/observationFilter";
@@ -17,6 +17,9 @@ let nextWindowEnd = 0, processedWindows = 0, invalidChunks = 0, sequenceDisconti
 let votes: number[] = [];
 let calibrationTrials: CalibrationTrial[] = [], etracaModel: EtrcaModel | null = null;
 let markerSampleIndex: bigint | null = null, pendingChunks: EegChunk[] = [];
+// The buffer can begin during preview. Results are still reported relative to TRIG.
+let bufferSampleIndex: bigint | null = null;
+let trialSampleOffset = 0;
 let syntheticChecksPassed = false;
 const spectrumWorkspaces = Array.from({ length: 4 }, () => new ReusableSpectrum());
 let meanSpectrumPower = new Float64Array();
@@ -90,21 +93,22 @@ function resetRuntime(): void {
   buffer?.clear(); sessionId = null; trialId = null; lastSequence = null; nextWindowEnd = 0;
   resetPsdStream();
   processedWindows = 0; invalidChunks = 0; sequenceDiscontinuities = 0; gapSinceWindow = false; votes = [];
-  markerSampleIndex = null; pendingChunks = []; lastGapEnd = -1; nextProgressSample = 0; expectedFirstSample = null; cleanWindowStart = 0;
+  markerSampleIndex = null; bufferSampleIndex = null; trialSampleOffset = 0;
+  pendingChunks = []; lastGapEnd = -1; nextProgressSample = 0; expectedFirstSample = null; cleanWindowStart = 0;
   resetClassifierStream();
 }
 
 function pushAlignedChunk(chunk: EegChunk): void {
-  if (!config || !buffer || markerSampleIndex === null) return;
+  if (!config || !buffer || bufferSampleIndex === null) return;
   const chunkEnd = chunk.firstSampleIndex + BigInt(chunk.sampleCountPerChannel);
-  if (chunkEnd <= markerSampleIndex) return;
-  const offset = markerSampleIndex > chunk.firstSampleIndex ? Number(markerSampleIndex - chunk.firstSampleIndex) : 0;
+  if (chunkEnd <= bufferSampleIndex) return;
+  const offset = bufferSampleIndex > chunk.firstSampleIndex ? Number(bufferSampleIndex - chunk.firstSampleIndex) : 0;
   const sampleCount = chunk.sampleCountPerChannel - offset;
   if (sampleCount <= 0) return;
-  const trialFirst = Number(chunk.firstSampleIndex + BigInt(offset) - markerSampleIndex);
-  if (trialFirst < buffer.totalSamplesWritten) { invalidChunks++; return; }
-  if (trialFirst > buffer.totalSamplesWritten) {
-    buffer.skipSamples(trialFirst - buffer.totalSamplesWritten);
+  const bufferFirst = Number(chunk.firstSampleIndex + BigInt(offset) - bufferSampleIndex);
+  if (bufferFirst < buffer.totalSamplesWritten) { invalidChunks++; return; }
+  if (bufferFirst > buffer.totalSamplesWritten) {
+    buffer.skipSamples(bufferFirst - buffer.totalSamplesWritten);
     lastGapEnd = buffer.totalSamplesWritten; gapSinceWindow = true; classifierResetPending = true;
     resetPsdStream();
   }
@@ -112,7 +116,7 @@ function pushAlignedChunk(chunk: EegChunk): void {
   pushPsdSamples(chunk, offset, sampleCount);
   pushClassifierSamples(chunk, offset, sampleCount);
   buffer.pushTimeMajor(samples, sampleCount); processAvailable();
-  if (config.publishAnalysis && sessionId && trialId && buffer.totalSamplesWritten >= nextProgressSample) {
+  if (config.publishAnalysis && sessionId && trialId && markerSampleIndex !== null && buffer.totalSamplesWritten >= nextProgressSample) {
     const requiredSamples = Math.round(config.windowSeconds * config.sampleRateHz);
     send({ type: "analysis_progress", sessionId, trialId, samples: Math.max(0, Math.min(buffer.availableSamples, requiredSamples, buffer.totalSamplesWritten - cleanWindowStart)), requiredSamples, sampleRateHz: config.sampleRateHz });
     nextProgressSample = buffer.totalSamplesWritten + Math.round(config.sampleRateHz / 4);
@@ -120,14 +124,14 @@ function pushAlignedChunk(chunk: EegChunk): void {
 }
 
 function processAvailable(): void {
-  if (!config || !buffer || !sessionId || !trialId) return;
+  if (!config || !buffer || !sessionId || !trialId || markerSampleIndex === null) return;
   const windowSamples = Math.round(config.windowSeconds * config.sampleRateHz);
   const hopSamples = Math.round(config.hopSeconds * config.sampleRateHz);
   if (nextWindowEnd === 0) nextWindowEnd = windowSamples + FBCCA_FILTER_WARMUP_SAMPLES;
   while (buffer.totalSamplesWritten >= nextWindowEnd && buffer.availableSamples >= windowSamples) {
     const end = nextWindowEnd, start = end - windowSamples;
-    if (config.maxTrialSeconds !== undefined && end > Math.floor(config.maxTrialSeconds * config.sampleRateHz)) break;
-    if (start < cleanWindowStart) { votes = []; nextWindowEnd += hopSamples; continue; }
+    if (config.maxTrialSeconds !== undefined && end - trialSampleOffset > Math.floor(config.maxTrialSeconds * config.sampleRateHz)) break;
+    if (start < Math.max(cleanWindowStart, buffer.totalSamplesWritten - buffer.availableSamples)) { votes = []; nextWindowEnd += hopSamples; continue; }
     const rawChannels = buffer.windowEnding(end, windowSamples, selectedChannels(config.leadNames));
     const invalidWindow = classifierResetPending || rawChannels.some(channel => channel.some(value => !Number.isFinite(value)));
     const channelQuality = rawChannels.map((channel, index) => {
@@ -143,13 +147,13 @@ function processAvailable(): void {
     const channels = invalidWindow ? [] : preprocessChannels(rawChannels);
     const ranking = invalidWindow ? { candidateIndex: 0, confidence: 0, margin: 0, rawScores: config.targetFrequenciesHz.map(() => 0) } : etracaModel
       ? scoreEtrca(channels, etracaModel)
-      : rankScores(scoreFilteredBanks(classifierBuffers.map(bank => bank.windowEnding(end - classifierOrigin, windowSamples, [0, 1, 2, 3])), config.sampleRateHz, config.targetFrequenciesHz, config.harmonics, correlations, config.classifierProfile !== "butterworth-trial-v1"));
+      : rankScores(scoreFilteredBanks(classifierBuffers.map(bank => bank.windowEnding(end - classifierOrigin, windowSamples, [0, 1, 2, 3])), config.sampleRateHz, config.targetFrequenciesHz, config.harmonics, correlations, !usesButterworth(config.classifierProfile)));
     const qualityReject = invalidWindow || flatChannel || transportGap || ranking.confidence < config.confidenceThreshold || ranking.margin < config.marginThreshold;
     votes.push(qualityReject ? -1 : ranking.candidateIndex); if (votes.length > config.requiredVotes) votes.shift();
     const stable = votes.length >= config.requiredVotes && votes.every((vote) => vote === ranking.candidateIndex);
     const rejected = qualityReject || !stable;
     const decision: BciDecision = { sessionId, trialId, candidateIndex: rejected ? null : ranking.candidateIndex,
-      confidence: ranking.confidence, windowStartSample: start, windowEndSample: end,
+      confidence: ranking.confidence, windowStartSample: start - trialSampleOffset, windowEndSample: end - trialSampleOffset,
       classifierName: etracaModel ? "etraca-prototype" : gameClassifierIdentity(config.classifierProfile ?? "fir-baseline-v1").name, classifierVersion: etracaModel ? "0.1.0" : gameClassifierIdentity(config.classifierProfile ?? "fir-baseline-v1").version, rejected,
       rankedCandidateIndex: ranking.candidateIndex, margin: ranking.margin, scores: ranking.rawScores,
       effectiveWindowSamples: windowSamples, filterWarmupSamples: FBCCA_FILTER_WARMUP_SAMPLES,
@@ -176,7 +180,7 @@ function processAvailable(): void {
         }
       }
       const spectrum = channelSpectra[DEFAULT_DISPLAY_LEAD];
-      send({ type: "analysis", analysis: { sessionId, trialId, sampleRateHz: config.sampleRateHz, windowStartSample: start, windowEndSample: end,
+      send({ type: "analysis", analysis: { sessionId, trialId, sampleRateHz: config.sampleRateHz, windowStartSample: start - trialSampleOffset, windowEndSample: end - trialSampleOffset,
         psdBandpass: psdFilters[0] ? { lowHz: psdFilters[0].info.lowHz, highHz: psdFilters[0].info.highHz } : null,
         spectrum, channelSpectra, matches: invalidWindow || transportGap ? [] : config.targetFrequenciesHz.map((frequencyHz, index) => ({ frequencyHz, correlation: correlations[index] ?? 0, score: ranking.rawScores[index] })),
         candidateIndex: decision.candidateIndex, rejected, reason: decision.reason } });
@@ -197,7 +201,7 @@ self.onmessage = (event: MessageEvent<WorkerInput>) => {
       }
       selectedChannels(message.config.leadNames);
       config = message.config; buffer = new SignalRingBuffer(config.channelCount, config.sampleRateHz * 20);
-      classifierFilter = config.classifierProfile === "butterworth-trial-v1" ? new ContinuousButterworthBank(config.sampleRateHz, ANALYSIS_LEADS.length) : new ContinuousFbccaFilterBank(config.sampleRateHz, ANALYSIS_LEADS.length);
+      classifierFilter = usesButterworth(config.classifierProfile) ? new ContinuousButterworthBank(config.sampleRateHz, ANALYSIS_LEADS.length) : new ContinuousFbccaFilterBank(config.sampleRateHz, ANALYSIS_LEADS.length);
       classifierBuffers = [0, 1].map(() => new SignalRingBuffer(ANALYSIS_LEADS.length, config!.sampleRateHz * 20));
       const displayFilter = config.publishAnalysis && observationFilterInfo(config.sampleRateHz);
       psdBuffer = displayFilter ? new SignalRingBuffer(4, config.sampleRateHz * 20) : null;
@@ -208,8 +212,19 @@ self.onmessage = (event: MessageEvent<WorkerInput>) => {
     if (message.type === "set_trial_marker") {
       // Gateway replies can arrive after cancellation or after a new trial has
       // started. Only the matching active trial may set its sample origin.
-      if (message.sessionId !== sessionId || message.trialId !== trialId) return;
+      if (message.sessionId !== sessionId || message.trialId !== trialId || markerSampleIndex !== null) return;
       markerSampleIndex = BigInt(message.firstSampleIndex);
+      bufferSampleIndex ??= markerSampleIndex;
+      trialSampleOffset = Number(markerSampleIndex - bufferSampleIndex);
+      if (config?.classifierProfile === "butterworth-prewarmed-v2") {
+        const firstScoringSample = trialSampleOffset + PREWARMED_GAME_SCORING_OFFSET_SAMPLES;
+        cleanWindowStart = Math.max(cleanWindowStart, firstScoringSample);
+        nextWindowEnd = cleanWindowStart + Math.round(config.windowSeconds * config.sampleRateHz);
+        if (lastGapEnd <= trialSampleOffset && !classifierResetPending && cleanWindowStart === firstScoringSample) {
+          gapSinceWindow = false;
+        }
+        processAvailable();
+      }
       for (const chunk of pendingChunks) pushAlignedChunk(chunk);
       pendingChunks = []; return;
     }
@@ -253,7 +268,11 @@ self.onmessage = (event: MessageEvent<WorkerInput>) => {
     if (lastSequence !== null && chunk.gatewaySequence !== lastSequence + 1n) { sequenceDiscontinuities += 1; gapSinceWindow = true; classifierResetPending = true; lastGapEnd = buffer.totalSamplesWritten; }
     if (chunk.transportGapSuspected) { gapSinceWindow = true; classifierResetPending = true; lastGapEnd = buffer.totalSamplesWritten; }
     lastSequence = chunk.gatewaySequence;
-    if (markerSampleIndex === null) pendingChunks.push(chunk); else pushAlignedChunk(chunk);
+    if (config.classifierProfile === "butterworth-prewarmed-v2") {
+      bufferSampleIndex ??= chunk.firstSampleIndex;
+      pushAlignedChunk(chunk);
+    } else if (markerSampleIndex === null) pendingChunks.push(chunk);
+    else pushAlignedChunk(chunk);
     send({ type: "stats", bufferedSamples: buffer.availableSamples, processedWindows, invalidChunks, sequenceDiscontinuities });
   } catch (error) { send({ type: "error", message: (error as Error).message }); }
 };

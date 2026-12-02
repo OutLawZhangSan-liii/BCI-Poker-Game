@@ -10,6 +10,7 @@ export interface GameEegTrial {
   trialId: string;
   frequencies: number[];
   onsetMs: number;
+  logicalStartMs?: number;
   sampleRateHz: number;
 }
 
@@ -28,5 +29,6 @@ export function gameEegReadiness(connected: boolean, streaming: boolean, leads: 
   if (!connected) return "请先连接 EEG 设备";
   if (!streaming) return "请先开始 EEG 采集";
   if (missingAnalysisLeads(leads).length) return `EEG 尚未就绪：需要 ${ANALYSIS_LEADS.join(" / ")}`;
+  if (leads.filter(lead => lead.trim().toUpperCase() === "TRIG").length !== 1) return "EEG 尚未就绪：需要一个 TRIG 触发通道";
   return null;
 }
