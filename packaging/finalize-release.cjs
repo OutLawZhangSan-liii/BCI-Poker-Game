@@ -10,7 +10,7 @@ const installerName = `Shengong-Shenyou-Setup-${releaseLabel}-x64.exe`;
 const builtPath = path.join(directory, builtName);
 if (fs.existsSync(builtPath)) fs.renameSync(builtPath, path.join(directory, installerName));
 const targets = [installerName, 'win-unpacked/ShengongShenyou.exe',
-  'win-unpacked/resources/app.asar', 'win-unpacked/resources/app-icon.ico',
+  'win-unpacked/resources/app.asar', 'win-unpacked/resources/driving-targets.exe', 'win-unpacked/resources/app-icon.ico',
   'win-unpacked/resources/device_gateway/device_gateway.exe'];
 const files = targets.map(name => {
   const filename = path.join(directory, name);

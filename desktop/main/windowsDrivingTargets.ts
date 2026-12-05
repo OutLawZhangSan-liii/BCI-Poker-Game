@@ -30,7 +30,8 @@ export function openWindowsDrivingTargets(owner: BrowserWindow, frequencies: num
   child.once("error", fail);
   child.once("exit", fail);
   child.stdin.on("error", fail);
-  child.stderr.resume();
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", message => { if (!stopped) console.error("Driving targets:", String(message).trim()); });
   let currentBounds: Electron.Rectangle[] = [];
   let lastCommand = "";
   const position = () => {

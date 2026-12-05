@@ -22,6 +22,35 @@ release_dc = bind(user, "ReleaseDC", ct.c_int, wt.HWND, wt.HDC)
 get_pixel = bind(gdi, "GetPixel", wt.DWORD, wt.HDC, ct.c_int, ct.c_int)
 
 
+get_bounds = bind(user, "GetClientRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
+get_region = bind(user, "GetWindowRgn", ct.c_int, wt.HWND, wt.HRGN)
+new_region = bind(gdi, "CreateRectRgn", wt.HRGN, ct.c_int, ct.c_int, ct.c_int, ct.c_int)
+contains = bind(gdi, "PtInRegion", wt.BOOL, wt.HRGN, ct.c_int, ct.c_int)
+free_region = bind(gdi, "DeleteObject", wt.BOOL, wt.HRGN)
+
+
+def check_outline(window, right, expected_size):
+    bounds = wt.RECT()
+    assert get_bounds(window, ct.byref(bounds))
+    width, height = bounds.right, bounds.bottom
+    assert (width, height) == (expected_size, expected_size), (width, height)
+    region = new_region(0, 0, 0, 0)
+    try:
+        assert get_region(window, region) > 1
+        for x, y, inside in [(.03, .50, True), (.38, .17, True), (.62, .17, False),
+                             (.85, .50, True), (.02, .02, False), (.02, .98, False)]:
+            px = round((1-x if right else x) * width)
+            assert bool(contains(region, px, round(y*height))) == inside, (right, x, y)
+    finally:
+        free_region(region)
+    dc = get_dc(window)
+    try:
+        assert get_pixel(dc, width//2, height//2) == 0x151515, "Fixation must remain dark"
+    finally:
+        release_dc(window, dc)
+    return round(.38 * width) if not right else round(.62 * width), round(.17 * height)
+
+
 def share_core(pids):
     open_process = bind(kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
     get_mask = bind(kernel, "GetProcessAffinityMask", wt.BOOL, wt.HANDLE,
@@ -45,7 +74,9 @@ def share_core(pids):
             close(handle)
 
 
-def sample(owner, renderer_pid):
+def sample(owner, renderer_pid, expected_size, geometry_only):
+    set_dpi = bind(user, "SetThreadDpiAwarenessContext", wt.HANDLE, wt.HANDLE)
+    set_dpi(ct.c_void_p(-4))  # Match the native target's physical-pixel coordinates.
     windows = {}
 
     @enum_callback
@@ -58,6 +89,9 @@ def sample(owner, renderer_pid):
 
     enum_children(owner, visit, 0)
     targets = [windows["DrivingTarget0"], windows["DrivingTarget1"]]
+    points = [check_outline(window, side == 1, expected_size) for side, window in enumerate(targets)]
+    if geometry_only:
+        return
     pids = [wt.DWORD(), wt.DWORD()]
     for window, pid in zip(targets, pids):
         get_pid(window, ct.byref(pid))
@@ -70,7 +104,7 @@ def sample(owner, renderer_pid):
         print(json.dumps({"stimulusPid": pids[0].value}), flush=True)
         end = time.monotonic() + 7
         while time.monotonic() < end:
-            levels = [get_pixel(dc, 20, 20) for dc in dcs]
+            levels = [get_pixel(dc, *point) for dc, point in zip(dcs, points)]
             if 0xffffffff in levels:
                 raise RuntimeError("GDI readback failed")
             samples.append([time.time_ns() / 1e6, *(color & 255 for color in levels)])
@@ -83,5 +117,5 @@ def sample(owner, renderer_pid):
 
 
 if __name__ == "__main__":
-    sample(int(sys.argv[1]), int(sys.argv[2]))
+    sample(int(sys.argv[1]), int(sys.argv[2]), int(sys.argv[3]), "--geometry-only" in sys.argv)
 

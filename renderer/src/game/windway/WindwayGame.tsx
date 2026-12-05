@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import { SettingsFold, foldChoices } from "../../components/SettingsFold";
 import { type EegChunk } from "../../bci/protocol";
 import { analysisChannelIndices, missingAnalysisLeads } from "../../bci/signal/leads";
+import { arrowClips } from "./drivingArrow";
 import { startDrivingStimulus } from "./drivingStimulus";
 import { clearMarkerContext, gateInterval, markGaze, newFlight, newMarkers, observeCommand, roads, stepFlight, targetHz, type Difficulty, type Direction } from "./flight";
 import { MAX_STIMULUS_BACKING_PIXELS, MAX_SHARP_BACKING_PIXELS } from "../../bci/stimulus/renderBudget";
@@ -33,7 +34,7 @@ interface Props {
   onBusy: (busy: boolean) => void;
   requestTrigger: (marker: FlightTriggerMarker) => Promise<FlightTriggerReply>;
 }
-const sceneVersion = "road-independent-stimulus-v6" as const;
+const sceneVersion = "road-arrow-v7" as const;
 const stimulusOpacity = 1;
 const recordPrefix = "windway.run.v1.";
 interface FlightSummary {
@@ -285,10 +286,9 @@ export function WindwayGame({client, packets, leads, rate, sessionId, onBusy, re
         </div>}
       </div>
       {targetHz.map((hz,i)=><div key={hz} className={"windway-target windway-target-"+i} role="img"
-        aria-label={i===0?"左刺激块":"右刺激块"}>
-        <div className="windway-target-surface" ref={el => { targetSurfaces.current[i] = el; }} aria-hidden="true"/>
+        aria-label={i===0?"向左换道的刺激箭头":"向右换道的刺激箭头"}>
+        <div className="windway-target-surface" style={{ clipPath: arrowClips[i] }} ref={el => { targetSurfaces.current[i] = el; }} aria-hidden="true"/>
         <span aria-hidden="true"/>
-        {stage !== "result" && <em className="windway-target-label" aria-hidden="true">{i === 0 ? "← 注视左移" : "注视右移 →"}</em>}
       </div>)}
       {stage !== "result" && <div className="windway-lane-numbers" aria-hidden="true">
         {Array.from({ length: road.laneCount }, (_, lane) => <span key={lane}>{lane + 1}</span>)}

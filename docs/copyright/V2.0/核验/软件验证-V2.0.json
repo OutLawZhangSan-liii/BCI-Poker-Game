@@ -1,7 +1,7 @@
 {
   "product": "神工-神游",
   "version": "2.0.0",
-  "change": "统一应用显示名称，更新 Windows 安装器、字标和软著材料",
+  "change": "更新公路驾驶的方向箭头、说明书、配套源码和纯录屏",
   "smoke": {
     "packaged": true,
     "bundledGateway": true,
@@ -26,7 +26,28 @@
     "figures": 28,
     "verifiedTocEntries": 60,
     "commentsChecked": 18,
-    "sourceFiles": 130,
-    "sourceLinesNonblank": 14587
+    "sourceFiles": 131,
+    "sourceLinesNonblank": 14658
+  },
+  "drivingArrows": {
+    "windowsGdiHz": [
+      11.99,
+      14.97
+    ],
+    "busyRendererGdiHz": [
+      11.99,
+      15.03
+    ],
+    "resizedGeometryChecked": true,
+    "packagedNativeStartAndResume": "passed with synthetic EEG",
+    "errorDialogObservedDuringRecording": false,
+    "realEegTested": false
+  },
+  "screenRecording": {
+    "durationSeconds": 128,
+    "subtitleCues": 25,
+    "width": 1920,
+    "height": 1080,
+    "roadScenesRecaptured": true
   }
 }

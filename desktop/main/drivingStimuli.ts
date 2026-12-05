@@ -63,7 +63,7 @@ export function installDrivingStimuli(owner: BrowserWindow, page: string) {
         const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true,
           nodeIntegration: false, backgroundThrottling: false, offscreen: owner.webContents.isOffscreen() } });
         current.views.push(view);
-        view.setBackgroundColor("#838383");
+        view.setBackgroundColor("#00000000");
         view.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
         view.webContents.on("will-navigate", e => e.preventDefault());
         view.webContents.on("render-process-gone", () => {
@@ -75,7 +75,7 @@ export function installDrivingStimuli(owner: BrowserWindow, page: string) {
         owner.contentView.addChildView(view);
       }
       place(current.views, bounds);
-      await Promise.all(current.views.map(view => view.webContents.loadURL(page)));
+      await Promise.all(current.views.map((view, i) => view.webContents.loadURL(page + (i === 0 ? "#left" : "#right"))));
       if (run !== current) throw new Error("刺激已停止");
       // Use the first target's display clock for the common phase origin. Both
       // documents arm ahead of time; no per-frame IPC goes through the car.

@@ -3,25 +3,30 @@
   "version": "2.0.0",
   "releaseLabel": "V2.0",
   "platform": "win32-x64",
-  "packagedAt": "2026-12-05T14:30:31.220Z",
+  "packagedAt": "2026-12-05T14:51:46.426Z",
   "electron": "37.10.3",
   "pythonGateway": "bundled, onedir",
   "signed": false,
   "files": [
     {
       "name": "Shengong-Shenyou-Setup-V2.0-x64.exe",
-      "bytes": 320536630,
-      "sha256": "9ca458861bc715d55ea4efe2cbfb770dee2893505ba860737fd126dbc2b17fe3"
+      "bytes": 320529656,
+      "sha256": "d86b01ac1c7382f315cd2275deece49ab8ae3b6a42caa303dbf8aaaa74ffda36"
     },
     {
       "name": "win-unpacked/ShengongShenyou.exe",
       "bytes": 204522496,
-      "sha256": "0d9b259edbec64584907e17402ce94c49beed5bb35db942233438108f6eee407"
+      "sha256": "75373e211d38f5726f86ce3e63b94cd99bc06805fcf034bc244fc7f0c1f596d1"
     },
     {
       "name": "win-unpacked/resources/app.asar",
-      "bytes": 258286577,
-      "sha256": "03bc1830da5cd6c0a12016ba9b91a830caf52ea0aeb635bdcdc608634c944f27"
+      "bytes": 258286801,
+      "sha256": "76a3ee4315cd3d1e3598f84cf82c701b8256b1539ec3a7c5a4422de5afc52e10"
+    },
+    {
+      "name": "win-unpacked/resources/driving-targets.exe",
+      "bytes": 11776,
+      "sha256": "4b1d0bfde5b224371acea83b0cf3e7fa06041d2924beb63a259e9001c4f8fc93"
     },
     {
       "name": "win-unpacked/resources/app-icon.ico",

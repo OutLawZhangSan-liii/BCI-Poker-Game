@@ -31,6 +31,9 @@ function measuredHz(samples, col) {
   assert.ok(crossings.length >= 5, "Too few brightness cycles");
   const levels = samples.map(row => row[col]);
   assert.ok(Math.max(...levels) - Math.min(...levels) > 115, "Insufficient luminance variation");
+  const gaps = crossings.slice(1).map((t, i) => t - crossings[i]);
+  const longest = Math.max(...gaps);
+  console.log("longest observed cycle", col === 1 ? "left" : "right", longest.toFixed(1) + " ms");
   return (crossings.length - 1) * 1000 / (crossings.at(-1) - crossings[0]);
 }
 app.whenReady().then(async () => {
@@ -57,7 +60,7 @@ app.whenReady().then(async () => {
     await wc.executeJavaScript("window.brainGameDesktop.startDrivingStimuli(" +
       [id, bounds, [12, 15], levels].map(arg => JSON.stringify(arg)).join(",") + ")");
     probe = spawn("python", [path.join(__dirname, "driving_stimulus_probe.py"),
-      String(window.getNativeWindowHandle().readBigUInt64LE()), String(wc.getOSProcessId())], {
+      String(window.getNativeWindowHandle().readBigUInt64LE()), String(wc.getOSProcessId()), String(bounds[0].width)], {
       windowsHide: true, stdio: ["ignore", "pipe", "inherit"] });
     const result = once(probe, "close");
     const output = createInterface({ input: probe.stdout })[Symbol.asyncIterator]();
@@ -79,6 +82,13 @@ app.whenReady().then(async () => {
       console.log(label, measured.map(hz => hz.toFixed(2) + " Hz").join(", "));
       measured.forEach((f, i) => assert.ok(Math.abs(f - [12, 15][i]) < tolerance, label));
     }
+    const resized = bounds.map(r => ({ ...r, x: r.x + 16, width: 312, height: 312 }));
+    await wc.executeJavaScript("window.brainGameDesktop.moveDrivingStimuli(" + JSON.stringify(id) + "," + JSON.stringify(resized) + ")");
+    await sleep(150);
+    const resizedProbe = spawn("python", [path.join(__dirname, "driving_stimulus_probe.py"),
+      String(window.getNativeWindowHandle().readBigUInt64LE()), String(wc.getOSProcessId()), "312", "--geometry-only"],
+      { windowsHide: true, stdio: "inherit" });
+    assert.equal((await once(resizedProbe, "close"))[0], 0, "Resized arrow contours");
     await wc.executeJavaScript("window.brainGameDesktop.stopDrivingStimuli(" + JSON.stringify(id) + ")");
     for (let i = 0; i < 40; i++) {
       try { process.kill(stimulusPid, 0); } catch { break; }
