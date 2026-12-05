@@ -15,8 +15,9 @@ if (-not $installationDirectory.StartsWith($projectDirectory + "\", [StringCompa
     throw "Test installation must stay inside this workspace"
 }
 $uninstallRoot = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall"
-$productName = -join (0x795E, 0x5DE5, 0x795E, 0x6E38 | ForEach-Object { [char]$_ })
-$existing = @(Get-ChildItem $uninstallRoot | Get-ItemProperty | Where-Object { $_.DisplayName -like "$productName*" })
+$productName = -join (0x795E, 0x5DE5, 0x002D, 0x795E, 0x6E38 | ForEach-Object { [char]$_ })
+$previousProductName = $productName.Replace("-", "")
+$existing = @(Get-ChildItem $uninstallRoot | Get-ItemProperty | Where-Object { $_.DisplayName -like "$productName*" -or $_.DisplayName -like "$previousProductName*" })
 if ($existing.Count) { throw "An existing installed version is present; do not overwrite it during QA" }
 New-Item -ItemType Directory -Path $qaDirectory -Force | Out-Null
 # User data lives outside the installation directory and must survive uninstall.

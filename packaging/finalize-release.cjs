@@ -18,7 +18,7 @@ const files = targets.map(name => {
     sha256: crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex') };
 });
 fs.copyFileSync(path.join(__dirname, 'WINDOWS-RELEASE.md'), path.join(directory, '安装与卸载说明.md'));
-const metadata = { product: '神工 · 神游', version: pkg.version, releaseLabel, platform: 'win32-x64',
+const metadata = { product: '神工-神游', version: pkg.version, releaseLabel, platform: 'win32-x64',
   packagedAt: new Date().toISOString(), electron: fs.readFileSync(path.join(root, 'node_modules/electron/dist/version'), 'utf8').trim(),
   pythonGateway: 'bundled, onedir', signed: false, files };
 fs.writeFileSync(path.join(directory, 'build-info.json'), JSON.stringify(metadata, null, 2) + '\n');

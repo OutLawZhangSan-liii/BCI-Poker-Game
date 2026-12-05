@@ -63,7 +63,7 @@ function createWindow(): BrowserWindow {
     minWidth: 960,
     minHeight: 640,
     show: false,
-    title: "神工 · 神游",
+    title: "神工-神游",
     titleBarStyle: "hidden",
     titleBarOverlay: { color: "#FAFBFE", symbolColor: "#17356B", height: 64 },
     icon: app.isPackaged

@@ -1,27 +1,27 @@
 {
-  "product": "神工 · 神游",
+  "product": "神工-神游",
   "version": "2.0.0",
   "releaseLabel": "V2.0",
   "platform": "win32-x64",
-  "packagedAt": "2026-12-05T14:02:33.414Z",
+  "packagedAt": "2026-12-05T14:30:31.220Z",
   "electron": "37.10.3",
   "pythonGateway": "bundled, onedir",
   "signed": false,
   "files": [
     {
       "name": "Shengong-Shenyou-Setup-V2.0-x64.exe",
-      "bytes": 320535450,
-      "sha256": "289e4986feb24959e6f535f9a9e20e85327ff05ac7e99aee3bdd213daea3baca"
+      "bytes": 320536630,
+      "sha256": "9ca458861bc715d55ea4efe2cbfb770dee2893505ba860737fd126dbc2b17fe3"
     },
     {
       "name": "win-unpacked/ShengongShenyou.exe",
       "bytes": 204522496,
-      "sha256": "34b996906eda894286ca0d23cf1a5c32a5b3865da4eafbd525cce5c4927c36ba"
+      "sha256": "0d9b259edbec64584907e17402ce94c49beed5bb35db942233438108f6eee407"
     },
     {
       "name": "win-unpacked/resources/app.asar",
-      "bytes": 258286704,
-      "sha256": "18bd8def7a3b282c1c4fd7fec0ed53ff93a340754e93f063638e2ab325e2fbe7"
+      "bytes": 258286577,
+      "sha256": "03bc1830da5cd6c0a12016ba9b91a830caf52ea0aeb635bdcdc608634c944f27"
     },
     {
       "name": "win-unpacked/resources/app-icon.ico",

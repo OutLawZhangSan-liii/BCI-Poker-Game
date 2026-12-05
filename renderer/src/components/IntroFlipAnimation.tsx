@@ -72,7 +72,7 @@ export function IntroFlipAnimation({ onReveal, onComplete }: { onReveal: () => v
     return () => { cancelled = true; cancelAnimationFrame(frame); window.removeEventListener("keydown", key); if (finishTimer !== null) clearTimeout(finishTimer); if (timer.current !== null) clearTimeout(timer.current); };
   }, []);
   return <div className={`intro-flip ${running ? "intro-flip--running" : ""} ${leaving ? "intro-flip--leaving" : ""}`} style={{ transitionDuration: `${exitMs}ms` }}
-    aria-label="神工 · 神游开场动画" onClick={() => leave()}>
+    aria-label="神工-神游开场动画" onClick={() => leave()}>
     <div className="intro-flip__artwork" aria-hidden="true">
       <div className="intro-flip__scene">
 

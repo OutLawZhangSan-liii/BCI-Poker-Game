@@ -1,13 +1,7 @@
 {
+  "product": "神工-神游",
   "version": "2.0.0",
-  "packageResources": {
-    "version": "2.0.0",
-    "files": 380,
-    "desktopAndRenderer": 311,
-    "changed": [
-      "package.json"
-    ]
-  },
+  "change": "统一应用显示名称，更新 Windows 安装器、字标和软著材料",
   "smoke": {
     "packaged": true,
     "bundledGateway": true,
@@ -20,7 +14,7 @@
       "gatewayStatus": "ready",
       "preloadAvailable": true,
       "brokenImages": 0,
-      "textLength": 70
+      "textLength": 71
     }
   },
   "automatedTests": {

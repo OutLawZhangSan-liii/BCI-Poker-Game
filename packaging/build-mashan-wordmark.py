@@ -16,7 +16,7 @@ font = TTFont(source)
 glyphs, cmap = font.getGlyphSet(), font.getBestCmap()
 units = font['head'].unitsPerEm
 paths, bounds, advance = [], [], 0.0
-for char in '神工神游':
+for char in '神工-神游':
     glyph = cmap[ord(char)]
     outline = SVGPathPen(glyphs)
     glyphs[glyph].draw(TransformPen(outline, (1, 0, 0, -1, advance, 0)))
@@ -32,7 +32,7 @@ top = min(b[1] for b in bounds) - padding
 width = max(b[2] for b in bounds) + padding - left
 height = max(b[3] for b in bounds) + padding - top
 svg = f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="{left:.6f} {top:.6f} {width:.6f} {height:.6f}">
-<title>神工神游 — 马善政字标</title>
+<title>神工-神游 — 马善政字标</title>
 <desc>Original Ma Shan Zheng glyph outlines. Source SHA256: {sha256(source.read_bytes()).hexdigest()}. Copyright 2018 The Ma Shan Zheng Project Authors. SIL OFL 1.1; see fonts/MaShanZheng-OFL.txt.</desc>
 <path fill="white" d="{' '.join(paths)}"/>
 </svg>

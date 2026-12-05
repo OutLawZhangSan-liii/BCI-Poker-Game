@@ -1,5 +1,5 @@
 appId: cn.shengong.shenyou.bcipoker
-productName: 神工神游
+productName: 神工-神游
 executableName: ShengongShenyou
 asar: true
 electronDist: node_modules/electron/dist
@@ -37,8 +37,8 @@ nsis:
   include: packaging/installer.nsh
   installerLanguages: [zh_CN, en_US]
   language: '2052'
-  shortcutName: 神工神游
-  uninstallDisplayName: 神工神游 ${version}
+  shortcutName: 神工-神游
+  uninstallDisplayName: 神工-神游 ${version}
   createDesktopShortcut: true
   createStartMenuShortcut: true
   runAfterFinish: false

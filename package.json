@@ -46,5 +46,5 @@
     "@tailwindcss/vite": "^4.1.0",
     "tailwindcss": "^4.1.0"
   },
-  "description": "神工神游 SSVEP 脑机接口扑克牌游戏"
+  "description": "神工-神游 SSVEP 脑机接口扑克牌游戏"
 }
