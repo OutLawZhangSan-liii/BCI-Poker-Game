@@ -7,11 +7,14 @@
 - [TeachingCourseNav](../../renderer/src/components/TeachingCourseNav.tsx)、[TeachingLesson](../../renderer/src/components/TeachingLesson.tsx)：目录、核心结论、观察交互、小练习分层。原理放入可展开区域，不删除教学知识与练习解释；保留完成进度。1920宽使用左侧目录，960宽使用两行四列；较窄页面保留课程选择器。移除原等宽两栏与重复课程入口。
 - [styles.css](../../renderer/src/styles.css)、[CrayonTheme.css](../../renderer/src/theme/CrayonTheme.css)：直接整理现有课程样式，继续采用白纸、藏蓝与留白，无新增封闭容器。主导航／教学页签使用360ms连续滑动下划线，移除矩形焦点框，键盘焦点保留虚线下划线。
 - [useWorkspaceEntrance](../../renderer/src/components/useWorkspaceEntrance.ts)：页面内容200ms透明度淡入，不叠放旧页面、不延迟按钮响应、不移动Canvas。快速切换取消旧动画；进入游戏、教学准备、正式刺激、操作训练或时序诊断时取消；减少动态偏好下跳过。
-- [RealPrincipleAnalysis](../../renderer/src/components/RealPrincipleAnalysis.tsx)、[DemoClassification](../../renderer/src/components/DemoClassification.tsx)：保留一次状态、频率、通道、匹配分数与结果；去除重复说明和“最高匹配”重复结果。详细通道、滤波、窗口及FBCCA参数保留在折叠信息或提示中。此处原理演示仍使用原FBCCA，游戏中的Butterworth试用不变。
+- 信号观察用通道网格按设备编号点选导联，方向键可移动焦点。「刺激设置」集中显示目标数量、观察目标或单试次条件，点选后仍用原有刺激参数。原理演示的功率谱和时频图共用纸面通道菜单。两图可分别在绘图区拖拽框选放大，点「重置」恢复完整坐标范围。
+- [RealPrincipleAnalysis](../../renderer/src/components/RealPrincipleAnalysis.tsx)、[DemoClassification](../../renderer/src/components/DemoClassification.tsx)：保留一次状态、频率、通道、匹配分数与结果；去除重复说明和“最高匹配”重复结果。详细通道、滤波、窗口及FBCCA参数保留在折叠信息或提示中。0.1.5 起原理演示与操作训练接入网关双向 FBCCA，现行窗口及滤波参数见[项目入口](../../README.md)。
 
 ## 时频数据路径
 
-[trialSpectrogram](../../renderer/src/teaching/trialSpectrogram.ts)将Worker的RealTrialAnalysis转换为现有[RealSpectrogram](../../renderer/src/components/RealSpectrogram.ts)的显示输入；[PrincipleSpectrogram](../../renderer/src/components/PrincipleSpectrogram.tsx)放在PSD下方，与PSD共用所选P3／P4／Oz／Pz／平均通道。
+教学刺激在首帧发硬件标签。收到 TRIG 后，界面等 EEG 样本到达首个有效窗的右留边再查询判决。原理演示对应 TRIG 后 2.40 秒，操作训练对应 4.40 秒。识别异常会停止试次，并在结束记录中保存原因。
+
+[trialSpectrogram](../../renderer/src/teaching/trialSpectrogram.ts)将原理演示的 RealTrialAnalysis转换为现有[RealSpectrogram](../../renderer/src/components/RealSpectrogram.ts)的显示输入；[PrincipleSpectrogram](../../renderer/src/components/PrincipleSpectrogram.tsx)放在PSD下方，与PSD共用所选P3／P4／Oz／Pz／平均通道。
 
 直接使用同一个channelSpectra对象和windowStartSample／windowEndSample，复用已滤波、Hann加窗的PSD；不重新采样、滤波或FFT，不改变分类器。横轴使用样本对应的窗口中心时间，包含原Worker热身后的窗口起点。最多300列×129行、约30秒；稀疏更新按现有显示逻辑保持最新窗口PSD，实际分析步长仍为原Worker步长。色标为10log10(PSD / 1μV²/Hz)，范围-60至60dB；这属于滑动PSD的时频显示，不是另一套独立分析。
 

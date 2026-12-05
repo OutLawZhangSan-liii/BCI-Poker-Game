@@ -1,72 +1,83 @@
 export type Direction = -1 | 0 | 1;
 export type Difficulty = "easy" | "hard";
-export const windStrength = { easy: 0, hard: 1.5 } as const;
 export type WindowMode = "fixed" | "dynamic";
 export const targetHz = [12, 15] as const;
-// World coordinates shared by the flight model and the painted wing tips.
+// Road markings, barriers and collision checks use the same world coordinates.
 export const corridorHalfWidth = 600;
-export const wingHalfSpan = 100;
-const wingTipY = 56;
-export const bankScale = (roll: number) => 1 - .14 * Math.abs(Math.sin(roll));
-export const gateInterval = 4.5;
+export const vehicleHalfWidth = 100;
+export const gateInterval = 8.5;
 export const gateTime = (index: number) => 4.3 + index * gateInterval;
-// The opening is measured between the inner faces of the two posts at the crossing plane.
-export const gateFrameWidth = 12;
-export const gateHalfOpening = 175;
-const gateOffsets = [-165, 185, -28, -205, 150, 0, -190, 198, 32, 182] as const;
-export const gateOffset = (index: number) => gateOffsets[index % gateOffsets.length];
-export const centerHalfWidth = wingHalfSpan / 2;
-
-function crossing(index: number, leftTip: number, rightTip: number) {
-  const offset = gateOffset(index);
-  const left = offset - gateHalfOpening, right = offset + gateHalfOpening;
-  if (leftTip > left && rightTip < right) return "passed";
-  if (rightTip < left - gateFrameWidth || leftTip > right + gateFrameWidth) return "missed";
-  return "hit";
+const changeSeconds = .28;
+function makeRoad(laneCount: number, rows: readonly (readonly number[])[]) {
+  const laneWidth = 2 * corridorHalfWidth / laneCount;
+  const middleLane = (laneCount - 1) / 2;
+  return {
+    laneCount, laneWidth, middleLane, barrierHalfWidth: laneWidth * .43, barriersPerRow: rows[0].length,
+    laneCenter: (lane: number) => (lane - middleLane) * laneWidth,
+    laneAt: (x: number) => Math.floor((x + corridorHalfWidth) / laneWidth),
+    blockedLanes: (row: number) => rows[row % rows.length],
+  };
 }
-
-export function wind(time: number, difficulty: Difficulty) {
-  if (windStrength[difficulty] === 0) return 0;
-  const turn = Math.floor(time / gateInterval);
-  const phase = (time % gateInterval - 0.35) / 2.9;
-  const gust = phase > 0 && phase < 1 ? Math.sin(Math.PI * phase) * (turn % 2 ? -1 : 1) : 0;
-  return (gust * (110 + 13 * Math.sin(turn)) + 8 * Math.sin(0.85 * time)) * windStrength[difficulty];
-}
+// From every opening, the next row has an opening at most one lane away, including at wraparound.
+export const roads = {
+  easy: makeRoad(3, [[1], [0], [2], [1], [2], [0]]),
+  hard: makeRoad(5, [
+    [0, 2, 4], [1, 3, 4], [0, 2, 3], [0, 1, 4], [0, 1, 3],
+    [0, 1, 2], [1, 2, 4], [0, 3, 4], [2, 3, 4], [1, 2, 3],
+  ]),
+} as const;
 export function newFlight(difficulty: Difficulty = "easy") {
-  return { difficulty, time: 0, x: 0, velocity: 0, force: 0, bank: 0, passed: 0, attempts: 0, centerSeconds: 0,
-    lastHitGate: -1,
+  const road = roads[difficulty];
+  return { difficulty, road, time: 0, lane: road.middleLane, lastDirection: 0 as Direction,
+    x: 0, changeFrom: 0, changeStartedAt: -changeSeconds, bank: 0,
+    passed: 0, attempts: 0, centerSeconds: 0, lastCollisionRow: -1, lastHitLanes: [] as number[],
     tail: new Float32Array(121), tailIndex: 0, maxFrameMs: 0 };
 }
 export type Flight = ReturnType<typeof newFlight>;
+export function vehicleFootprint(f: Flight) {
+  return { center: f.x, halfWidth: vehicleHalfWidth };
+}
+export function laneChangeProgress(f: Flight, time: number) {
+  return Math.min(1, Math.max(0, (time - f.changeStartedAt) / changeSeconds));
+}
+export function carCenterAt(f: Flight, progress: number) {
+  const ease = progress * progress * (3 - 2 * progress);
+  return f.changeFrom + (f.road.laneCenter(f.lane) - f.changeFrom) * ease;
+}
 export function stepFlight(f: Flight, dt: number, direction: Direction, limit: number) {
+  const { laneCount, laneCenter, laneWidth, blockedLanes, barrierHalfWidth } = f.road;
   const remaining = limit ? gateTime(limit - 1) - f.time : dt;
   const step = Math.min(dt, Math.max(0, remaining));
-  f.force += (direction - f.force) * (1 - Math.exp(-step / 0.18));
-  const gust = wind(f.time, f.difficulty);
-  f.velocity += (gust + 212 * f.force - 1.22 * f.velocity) * step;
-  f.x += f.velocity * step;
-  const tilt = Math.max(-25, Math.min(25, f.force * 17 + f.velocity * 0.065 + gust * 0.059));
-  f.bank += (tilt - f.bank) * (1 - Math.exp(-step / 0.22));
-  f.time += step;
-  const roll = f.bank * Math.PI / 180;
-  const tipCenter = f.x - wingTipY * Math.sin(roll);
-  const halfWidth = wingHalfSpan * bankScale(roll) * Math.cos(roll);
-  const tipLimit = corridorHalfWidth - halfWidth;
-  if (Math.abs(tipCenter) >= tipLimit) {
-    const side = tipCenter < 0 ? -1 : 1;
-    f.x += side * tipLimit - tipCenter;
-    if (side * f.velocity > 0) f.velocity = 0;
+  if (direction !== 0 && direction !== f.lastDirection) {
+    const next = Math.max(0, Math.min(laneCount - 1, f.lane + direction));
+    if (next !== f.lane) {
+      f.changeFrom = f.x;
+      f.changeStartedAt = f.time;
+      f.lane = next;
+    }
   }
-  if (Math.abs(f.x) <= centerHalfWidth) f.centerSeconds += step;
+  f.lastDirection = direction;
+  f.time += step;
+  const progress = laneChangeProgress(f, f.time);
+  const travel = laneCenter(f.lane) - f.changeFrom;
+  f.x = carCenterAt(f, progress);
+  f.bank = 16 * Math.sign(travel) * Math.sin(Math.PI * progress);
+  const car = vehicleFootprint(f);
+  if (Math.abs(car.center) < laneWidth / 2) f.centerSeconds += step;
+
   if ((!limit || f.attempts < limit) && f.time + 1e-8 >= gateTime(f.attempts)) {
-    const center = f.x - wingTipY * Math.sin(roll);
-    const outcome = crossing(f.attempts, center - halfWidth, center + halfWidth);
-    if (outcome === "passed") f.passed++;
-    if (outcome === "hit") f.lastHitGate = f.attempts;
+    const hits = blockedLanes(f.attempts).filter(lane =>
+      Math.abs(car.center - laneCenter(lane)) <= car.halfWidth + barrierHalfWidth);
+    if (hits.length) {
+      f.lastCollisionRow = f.attempts;
+      f.lastHitLanes = hits;
+    } else {
+      f.passed++;
+    }
     f.attempts++;
   }
   f.tailIndex = (f.tailIndex + 1) % f.tail.length;
-  f.tail[f.tailIndex] = f.x;
+  f.tail[f.tailIndex] = car.center;
   return limit > 0 && f.attempts >= limit;
 }
 export function newMarkers() {

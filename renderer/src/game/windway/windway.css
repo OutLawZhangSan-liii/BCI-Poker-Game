@@ -1,64 +1,80 @@
-.windway { position:relative; flex:1; min-height:0; display:flex; flex-direction:column; color:#17356b; }
-.windway.windway--focus { position:fixed; inset:0; z-index:30; background:#fafbfe; }
-.windway--focus .windway-tools { inset:72px clamp(12px,2vw,28px) auto; }
+.shell.shell--game:has(.windway) { padding-bottom:0; background-attachment:fixed; }
+.shell:has(.windway) .app-header.app-header--window { margin-bottom:0; background:transparent; }
+.windway {
+  position:relative; flex:1; min-height:0; display:flex; flex-direction:column;
+  color:var(--theme-ink);
+}
+.windway:not(.windway--focus) { margin-inline:calc(-1 * var(--window-gutter)); }
+.windway.windway--focus { position:fixed; inset:0; z-index:30; background:var(--theme-bg) url("/textures/crayon-paper.svg"); }
 .windway-tools {
-  position: absolute; z-index: 2; inset: 0 4px auto;
-  display: grid; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
-  align-items: center; gap: 8px 14px; pointer-events: none;
+  position:absolute; z-index:2; inset:1.5% 2.5% auto;
+  display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);
+  align-items:start; column-gap:clamp(6px,1vw,18px); pointer-events:none;
 }
-.windway-tools .game-settings-fold { width:max-content; transform:none; pointer-events:auto; }
+.windway-tools .game-settings-fold { grid-area:1 / 1; margin-top:.4em; width:max-content; transform:none; pointer-events:auto; }
 html .windway-tools .game-settings-fold .game-settings-fold__trigger { grid-template-columns:3em max-content 16px; }
-.windway-status {
-  grid-area: 1 / 2; margin: 0; text-align: center; color: var(--color-text-secondary);
-  font-size: clamp(15px, 1.1vw, 25px); line-height: 1.4;
-}
+.windway-status { grid-area: 1 / 2; }
 .windway-buttons {
-  grid-area: 1 / 3; justify-self: end; display: flex; align-items: center;
-  gap: 8px; pointer-events: auto; white-space: nowrap;
+  grid-area:1 / 3; min-width:0; display:flex; flex-wrap:wrap; justify-content:flex-end; align-items:center;
+  gap:clamp(5px,.65vw,12px); padding-top:clamp(4px,1.3vh,16px); white-space:nowrap;
 }
-.windway-rules-trigger { display: inline-flex; align-items: center; gap: 7px; }
-.windway-rules {
-  margin: auto; width: min(32rem, calc(100% - 32px)); box-sizing: border-box;
-  max-height: calc(100dvh - 64px); overflow: auto; padding: clamp(20px, 3vw, 36px);
-  border: none; border-radius: 18px; background: var(--color-paper);
-  color: var(--color-ink); box-shadow: var(--shadow-panel);
+.windway-buttons > button { pointer-events:auto; }
+.windway-space { position:relative; flex:1; min-height:0; }
+.windway-board {
+  position:absolute; inset:0; isolation:isolate; overflow:hidden; container-type:size;
+  background:var(--theme-bg) url("/textures/crayon-paper.svg") fixed;
+  --road-width:min(100cqw, 235cqh);
+  --target-x:22%; --target-width:min(19.6cqw, 36cqh); --target-y:54%;
+  color:var(--theme-ink); font-family:var(--font-title);
 }
-.windway-rules::backdrop { background: rgba(23,53,107,.18); }
-.windway-rules h2 { margin: 0; font-size: clamp(22px, 2vw, 30px); }
-.windway-rules .windway-rules-note { margin-top: 1em; }
-@media (max-width: 840px) {
-  .windway-tools { grid-template-columns: minmax(0, 1fr) auto; }
-  .windway-status { grid-area: 2 / 1 / 3 / -1; }
-  .windway-buttons { grid-area: 1 / 2; }
+.windway-board::before {
+  content:""; position:absolute; left:2%; top:19.3%; width:96%; height:15.8%; mix-blend-mode:multiply;
+  background:url("./art/sketch-hills.png") center / 100% 100% no-repeat; pointer-events:none;
 }
-@media (min-width: 841px) and (max-width: 1280px) {
-  .windway-tools:has(.game-settings-fold__group.is-open) .windway-status { grid-area: 2 / 1 / 3 / -1; }
+.windway--focus .windway-buttons {
+  padding-top:max(3px,calc(env(titlebar-area-height,32px) - 1.5cqh));
 }
-.windway-space { position: relative; flex: 1; min-height: 0; container-type: size; display: grid; place-items: center; background: #fafbfe; }
-.windway-board { position: relative; isolation: isolate; width: min(100cqw,177.7778cqh); aspect-ratio: 16/9;
-  --target-x:25%; --target-y:calc(var(--flight-center,50%) + 26%);
-  background: radial-gradient(ellipse 17% 26% at var(--target-x) var(--target-y),#fafbfe 48%,transparent 100%),
-    radial-gradient(ellipse 17% 26% at calc(100% - var(--target-x)) var(--target-y),#fafbfe 48%,transparent 100%),
-    linear-gradient(180deg,#fafbfe,transparent 23%,transparent 73%,#fafbfe),
-    linear-gradient(#fafbfe38,#fafbfe38),url("./art/clouds.jpg") center / cover; }
-.windway-board canvas { position:absolute; left:0; top:calc(var(--flight-center,50%) - 50%); width:100%; height:100%; pointer-events:none;
-  /* Keep the wings opaque across the wider corridor and moving scenery above the fixation targets. */
-  mask-image:linear-gradient(to right,transparent,black 8%,black 92%,transparent),
-    linear-gradient(to bottom,black 62%,transparent 65%); mask-composite:intersect; }
+html .shell .windway .windway-buttons > button {
+  font-family:var(--font-title); font-weight:600; line-height:1.15; color:var(--theme-ink);
+  background:transparent; border:2px solid #657e9b; border-radius:19% 14% 17% 12% / 23% 28% 20% 22%;
+  padding:.25em .65em; min-height:32px; font-size:clamp(16px,1.7vw,32px);
+}
+html .shell .windway .windway-buttons > button:hover:enabled { background:#e9eff2; color:#234460; }
+.windway-play-status {
+  grid-area:1 / 1; margin:0; padding:.6cqh 0 0 .8cqw;
+  font-size:clamp(12px,1.45cqw,23px); overflow-wrap:anywhere;
+}
+.windway-board canvas { position:absolute; top:0; left:50%; transform:translateX(-50%); width:var(--road-width); height:100%; pointer-events:none; }
+.windway-target-label { position:absolute; top:calc(100% + .6cqw); color:var(--theme-ink); font:600 clamp(14px,min(2.05cqw,4cqh),38px)/1.25 var(--font-title);
+  pointer-events:none; white-space:nowrap; }
+.windway-target-0 .windway-target-label { left:0; }
+.windway-target-1 .windway-target-label { right:0; }
+.windway-lane-numbers { position:absolute; left:50%; transform:translateX(-50%); width:calc(.68 * var(--road-width)); bottom:3.9%; display:flex;
+  justify-content:space-around; pointer-events:none; font:500 clamp(18px,2.65cqw,47px)/1 var(--font-title); }
+.windway-fixation { position:absolute; left:50%; top:var(--target-y); transform:translate(-50%,-50%);
+  width:clamp(14px,1.4vw,23px); aspect-ratio:1; pointer-events:none; }
+.windway-fixation::before,.windway-fixation::after { content:""; position:absolute; inset:0; margin:auto;
+  background:#233b57; border-radius:2px; box-shadow:0 0 0 1px #fff; }
+.windway-fixation::before { width:100%; height:2px; }
+.windway-fixation::after { width:2px; height:100%; }
 .windway-target { position:absolute; box-sizing:border-box; margin:0; padding:0;
-  left:var(--target-x); top:var(--target-y); width:11.25%; height:auto; aspect-ratio:1; min-height:0; min-width:0; transform:translate(-50%,-50%);
-  background-color:rgb(131 131 131); background-image:none; border:0; border-radius:0; box-shadow:none; outline:0; transition:none; touch-action:none; }
+  left:var(--target-x); top:var(--target-y); width:var(--target-width); height:auto; aspect-ratio:1; min-height:0; min-width:0; transform:translate(-50%,-50%);
+  background:transparent; border:0; border-radius:0; box-shadow:none; outline:0; transition:none; touch-action:none; }
+.windway-target-surface { position:absolute; inset:0; background:#838383; pointer-events:none; }
 .windway-target-1 { left:calc(100% - var(--target-x)); }
 .windway-target span { position:absolute; left:50%; top:50%; width:clamp(12px,10%,18px); aspect-ratio:1; transform:translate(-50%,-50%); pointer-events:none; }
 .windway-target span::before,.windway-target span::after { content:""; display:block; position:absolute;
   background:#151515; }
 .windway-target span::before { left:0; width:100%; top:50%; height:1.5px; transform:translateY(-50%); }
 .windway-target span::after { top:0; height:100%; left:50%; width:1.5px; transform:translateX(-50%); }
-.shell--game .windway > .game-start-action { position:absolute; inset:auto 0 0; }
+.shell--game .windway > .game-start-action { position:relative; flex:0 0 auto; }
+.windway-start-action { flex-direction:column; gap:2px; padding:0 var(--window-gutter) clamp(6px,1vh,14px); }
+html[data-presentation] .windway > .windway-start-action::before,
+html[data-presentation] .windway > .windway-start-action::after { content:none; }
 .windway-summary {
   position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
   box-sizing: border-box; width: min(30rem, 78%); padding: clamp(14px, 2.2vw, 30px);
-  background: #fafbfefa; color: #17356b; box-shadow: 0 3px 20px #20376017; border-radius: 10px;
+  background: var(--theme-bg); color: var(--theme-ink); box-shadow: 0 3px 20px #20376017; border-radius: 10px;
 }
 .windway-summary h2 { margin: 0; font: 700 clamp(22px, 2vw, 32px) var(--font-title, serif); }
 .windway-summary dl { display: grid; grid-template-columns: 1fr 1fr; margin: 1em 0; }
@@ -67,26 +83,3 @@ html .windway-tools .game-settings-fold .game-settings-fold__trigger { grid-temp
 .windway-summary dt { font-weight: 600; }
 .windway-summary dd { margin: .18em 0; font-size: clamp(22px, 2vw, 32px); font-variant-numeric: tabular-nums; }
 .windway-summary .windway-summary-note { font-size: clamp(13px, 1vw, 17px); line-height: 1.45; color: #4d6181; }
-
-
-.windway-pilot-cue {
-  position: absolute; z-index: 2;
-  inset: auto clamp(12px, 2vw, 28px) clamp(12px, 2.4vh, 28px);
-  width: fit-content; margin: 0 auto; padding: .22em .65em;
-  border-radius: 12px; background: var(--color-paper); color: var(--color-ink);
-  font-size: clamp(24px, 2.6vw, 42px); font-weight: 700; line-height: 1.25;
-  text-align: center; pointer-events: none;
-}
-.windway-pilot-cue:empty { visibility: hidden; }
-.windway-center-fixation {
-  position: absolute; top: var(--target-y); left: 50%; width: 16px; height: 16px;
-  transform: translate(-50%, -50%); font-size: 0;
-  background: linear-gradient(#151515, #151515) center / 100% 1.5px no-repeat,
-    linear-gradient(#151515, #151515) center / 1.5px 100% no-repeat;
-}
-.windway-pilot-summary { width: min(52rem, 94%); max-height: 83%; overflow: auto; }
-.windway-pilot-summary__header { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-.windway-pilot-summary table { width: 100%; border-collapse: collapse; margin: 1em 0 .45em; font-variant-numeric: tabular-nums; }
-.windway-pilot-summary caption, .windway-pilot-summary h3 { text-align: left; font-weight: 700; margin: .6em 0 .25em; }
-.windway-pilot-summary th, .windway-pilot-summary td { text-align: left; padding: .35em .5em .35em 0; border-bottom: 1px solid #dbe3f0; }
-.windway-pilot-summary p { margin: .35em 0; }

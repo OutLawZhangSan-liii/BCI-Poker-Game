@@ -3,7 +3,11 @@ $ErrorActionPreference = "Stop"
 $projectDirectory = Split-Path -Parent $PSScriptRoot
 Set-Location -LiteralPath $projectDirectory
 $version = (Get-Content -LiteralPath (Join-Path $projectDirectory "package.json") -Raw -Encoding UTF8 | ConvertFrom-Json).version
-if (-not $Installer) { $Installer = "release\$version\Shengong-Shenyou-Setup-$version-x64.exe" }
+if (-not $Installer) {
+  $releaseDirectory = Join-Path "release" $version
+  $releaseInfo = Get-Content -LiteralPath (Join-Path $releaseDirectory "build-info.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+  $Installer = Join-Path $releaseDirectory $releaseInfo.files[0].name
+}
 $installerPath = (Resolve-Path -LiteralPath $Installer).Path
 $qaDirectory = [IO.Path]::GetFullPath((Join-Path $projectDirectory ".smoke-user-data\packaging\$version\install"))
 $installationDirectory = [IO.Path]::GetFullPath((Join-Path $qaDirectory "brain-game-desktop"))

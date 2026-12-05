@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { loadSignalModule } from "../../../../tools/signal-module-harness.mjs";
-import { newFlight, stepFlight, wind, gateTime, gateOffset, gateHalfOpening, gateFrameWidth, corridorHalfWidth, newMarkers, observeCommand, markGaze, clearMarkerContext } from "./flight.ts";
+import { newFlight, stepFlight, carCenterAt, laneChangeProgress, gateInterval, gateTime, roads, vehicleFootprint, newMarkers, observeCommand, markGaze, clearMarkerContext } from "./flight.ts";
 import { FlightTriggerAlignment } from "./triggerAlignment.ts";
 const { WindwayDecoder, chebyshevSections } = loadSignalModule(fileURLToPath(new URL("./decoder.ts", import.meta.url))).exports;
 test("flight decoding starts at an in-packet TRIG and preserves packet timing", () => {
@@ -43,89 +43,119 @@ test("flight rejects a missing trigger packet and can align a later packet on re
   assert.deepEqual(received, [521n]);
 });
 
-test("continuous and fixed gates count encounters, including misses", () => {
+function drive(f, seconds, direction = 0, limit = 0) {
+  let done = false;
+  for (let n = 0; n < Math.round(seconds * 120) && !done; n++) {
+    done = stepFlight(f, 1/120, direction, limit);
+  }
+  return done;
+}
+
+test("substep display positions advance between physics ticks without changing collision state", () => {
+  const f = newFlight("hard");
+  const tick = 1 / 120;
+  stepFlight(f, tick, 1, 0);
+  const center = vehicleFootprint(f).center;
+  const midway = carCenterAt(f, laneChangeProgress(f, f.time + tick / 2));
+  const next = carCenterAt(f, laneChangeProgress(f, f.time + tick));
+  assert.ok(center < midway && midway < next);
+  assert.equal(vehicleFootprint(f).center, center);
+  stepFlight(f, tick, 1, 0);
+  assert.equal(vehicleFootprint(f).center, next);
+});
+
+test("each new direction changes one lane, neutral rearms, and the two edges stop the car", () => {
+  for (const difficulty of ["easy", "hard"]) for (const side of [-1, 1]) {
+    const f = newFlight(difficulty), road = f.road;
+    assert.equal(f.lane, road.middleLane);
+    drive(f, 3, side);
+    assert.equal(f.lane, road.middleLane + side);
+    for (let n = 1; n <= road.middleLane; n++) {
+      drive(f, .1);
+      drive(f, 1, side);
+      const expected = road.middleLane + side * Math.min(n+1, road.middleLane);
+      assert.equal(f.lane, expected);
+      assert.equal(f.x, road.laneCenter(expected));
+      assert.equal(road.laneAt(f.x), expected);
+    }
+    const edge = f.lane;
+    drive(f, 1, -side);
+    assert.equal(f.lane, edge - side);
+  }
+});
+
+test("each difficulty has its own lanes, barrier count and reachable openings across repeats", () => {
+  for (const [difficulty, count, barriers, period, distinct] of [["easy",3,1,6,3],["hard",5,3,10,10]]) {
+    const road = roads[difficulty];
+    assert.equal(road.laneCount, count);
+    assert.equal(road.barriersPerRow, barriers);
+    const lanes = Array.from({length: count}, (_, i) => i);
+    const openings = row => lanes.filter(lane => !road.blockedLanes(row).includes(lane));
+    const patterns = new Set();
+    assert.ok(openings(0).every(lane => Math.abs(lane-road.middleLane) === 1));
+    for (let row = 0; row < period; row++) {
+      const blocked = road.blockedLanes(row);
+      assert.equal(blocked.length, barriers);
+      assert.equal(new Set(blocked).size, barriers);
+      assert.equal(openings(row).length, 2);
+      for (const lane of openings(row)) assert.ok(openings(row+1).some(next => Math.abs(next-lane) <= 1));
+      patterns.add(openings(row).join(","));
+      assert.deepEqual(blocked, road.blockedLanes(row+period));
+    }
+    assert.equal(patterns.size, distinct);
+  }
+});
+
+test("each lane scores against the visible barriers exactly once per row in both difficulties", () => {
+  for (const difficulty of ["easy","hard"]) for (let row = 0; row <= 10; row++) {
+    const road = roads[difficulty];
+    for (let lane = 0; lane < road.laneCount; lane++) {
+      const f = newFlight(difficulty);
+      f.lane = lane; f.x = road.laneCenter(lane); f.attempts = row; f.time = gateTime(row) - 1/120;
+      drive(f, .1);
+      const hit = road.blockedLanes(row).includes(lane);
+      assert.equal(f.attempts, row+1);
+      assert.equal(f.passed, hit ? 0 : 1);
+      assert.deepEqual(f.lastHitLanes, hit ? [lane] : []);
+      assert.equal(f.lastCollisionRow, hit ? row : -1);
+    }
+  }
+});
+
+test("a mid-change collision uses the visible car position in both difficulties", () => {
+  for (const difficulty of ["easy","hard"]) for (const timeLeft of [.10,.24]) {
+    const f = newFlight(difficulty);
+    f.time = gateTime(0) - timeLeft;
+    drive(f, timeLeft, -1);
+    assert.equal(f.lane, f.road.middleLane-1);
+    const car = vehicleFootprint(f);
+    const overlaps = Math.abs(car.center) <= car.halfWidth + f.road.barrierHalfWidth;
+    assert.equal(overlaps, timeLeft < .2);
+    assert.equal(f.passed, overlaps ? 0 : 1);
+  }
+});
+
+test("center time follows the actual car during a lane change in each layout", () => {
+  for (const difficulty of ["easy","hard"]) {
+    const f = newFlight(difficulty);
+    drive(f, 1); assert.equal(f.lane,f.road.middleLane); assert.ok(Math.abs(f.centerSeconds-1)<1e-8);
+    drive(f, 1, 1); assert.ok(f.centerSeconds > 1 && f.centerSeconds < 1.3);
+    const before = f.centerSeconds;
+    drive(f, 1); assert.equal(f.centerSeconds,before);
+  }
+});
+
+test("10-row and unlimited runs retain their timing and include collisions in the denominator", () => {
+  assert.equal(gateTime(0),4.3); assert.equal(gateInterval,8.5); assert.equal(gateTime(9),80.8);
   for (const difficulty of ["easy","hard"]) for (const limit of [0,10]) {
-    const flight = newFlight(difficulty); let done = false;
-    for(let i=0; i < 120*150 && !done; i++) done=stepFlight(flight,1/120,1,limit);
-    if(limit) { assert.equal(done,true); assert.equal(flight.attempts,limit); assert.ok(Math.abs(flight.time-gateTime(limit-1)) < 1e-7); }
-    else { assert.equal(done,false); assert.ok(flight.attempts>30); }
-    assert.ok(flight.passed < flight.attempts); assert.equal(flight.tail.length,121);
+    const f = newFlight(difficulty);
+    assert.equal(drive(f,210,0,limit), Boolean(limit));
+    assert.equal(f.attempts, limit || 25);
+    if(limit) assert.ok(Math.abs(f.time-gateTime(9))<1e-7);
+    const expected = Array.from({length:f.attempts},(_,row)=>!f.road.blockedLanes(row).includes(f.road.middleLane));
+    assert.equal(f.passed,expected.filter(Boolean).length);
+    assert.equal(f.tail.length,121);
   }
-});
-test("easy stays still without commands; hard has alternating gusts on the same course", () => {
-  const easy = newFlight(), hard = newFlight("hard");
-  assert.equal(easy.difficulty, "easy");
-  for (let n = 0; n < 1200; n++) assert.equal(wind(n/60,"easy"), 0);
-  assert.ok(wind(1.8,"hard") > 100 && wind(6.3,"hard") < -100);
-  for (let n = 0; n < 120; n++) {
-    stepFlight(easy, 1/120, 0, 0);
-    stepFlight(hard, 1/120, 0, 0);
-  }
-  assert.equal(easy.x, 0); assert.equal(easy.velocity, 0); assert.ok(hard.x > 0);
-  stepFlight(easy, 1/120, -1, 0); assert.ok(easy.x < 0);
-});
-test("the aircraft stays within the corridor, and its limits never mark a gate", () => {
-  for (const side of [-1, 1]) {
-    const f = newFlight();
-    for (let frame = 0; frame < 510; frame++) stepFlight(f, 1/120, side, 0);
-    assert.equal(f.attempts, 0);
-    assert.equal(f.lastHitGate, -1);
-    const roll = f.bank * Math.PI / 180;
-    const wingX = f.x + side * 100 * (1 - .14 * Math.abs(Math.sin(roll))) * Math.cos(roll) - 56 * Math.sin(roll);
-    assert.ok(side * f.x > 500);
-    assert.ok(Math.abs(wingX - side * corridorHalfWidth) < 1e-6);
-    const atWall = f.x;
-    for (let frame = 0; frame < 180; frame++) stepFlight(f, 1/120, -side, 0);
-    assert.ok(side * (atWall - f.x) > 50);
-  }
-});
-
-test("crossing uses the visible opening and frame thickness for passes, grazes and bypasses", () => {
-  const index = 5;
-  const offset = gateOffset(index);
-  for (const side of [-1, 1]) {
-    for (const [distance, passed, hit] of [
-      [0, 1, false], [gateHalfOpening - 101, 1, false], [gateHalfOpening - 100, 0, true],
-      [gateHalfOpening, 0, true], [gateHalfOpening + gateFrameWidth + 100, 0, true],
-      [gateHalfOpening + gateFrameWidth + 101, 0, false]
-    ]) {
-      const f = newFlight();
-      f.time = gateTime(index) - 1/120; f.x = offset + side * distance; f.attempts = index;
-      stepFlight(f, 1/120, 0, 0);
-      assert.equal(f.attempts, index + 1);
-      assert.equal(f.passed, passed);
-      assert.equal(f.lastHitGate, hit ? index : -1);
-      stepFlight(f, 1/120, 0, 0);
-      assert.equal(f.attempts, index + 1);
-    }
-  }
-});
-
-test("every gate has the same wing clearance at its course position, including the repeat", () => {
-  for (let index = 0; index <= 10; index++) {
-    const offset = gateOffset(index);
-    assert.ok(Math.abs(offset - gateOffset(index + 1)) >= 140);
-    assert.ok(Math.abs(offset) < 300);
-    const side = offset > 0 ? -1 : 1; // Approach the post facing the middle of the corridor.
-    for (const clearance of [0, 1]) {
-      const f = newFlight();
-      f.x = offset + side * (gateHalfOpening - 100 - clearance);
-      f.attempts = index;
-      f.time = gateTime(index) - 1/120;
-      stepFlight(f, 1/120, 0, 0);
-      assert.equal(f.passed, clearance === 1 ? 1 : 0);
-      assert.equal(f.lastHitGate, clearance === 0 ? index : -1);
-    }
-  }
-});
-
-test("central time counts only simulated flight time inside the central quarter-span", () => {
-  const f = newFlight();
-  f.x=50; stepFlight(f, .25, 0, 0);
-  f.x=-50; stepFlight(f, .25, 0, 0);
-  f.x=51; stepFlight(f, .25, 0, 0);
-  assert.equal(f.centerSeconds, .5);
-  assert.equal(f.time, .75);
 });
 
 test("reference-marked metrics count episodes and suspend measurement during pauses", () => {

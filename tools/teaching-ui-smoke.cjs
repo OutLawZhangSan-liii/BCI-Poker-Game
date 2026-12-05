@@ -22,10 +22,65 @@ else{
     })()`);
     for (const type of ['mouseDown', 'mouseUp']) w.webContents.sendInputEvent({type, button:'left', clickCount:1, x, y});
   };
+  const hover = async selector => {
+    const bounds = await read(`(() => {
+      const target = document.querySelector(${JSON.stringify(selector)});
+      const r = target.getBoundingClientRect();
+      return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2) };
+    })()`);
+    w.webContents.sendInputEvent({type:'mouseMove', ...bounds});
+    await pause(50);
+    return read(`(() => {
+      const target = document.querySelector(${JSON.stringify(selector)});
+      const { color, backgroundColor } = getComputedStyle(target);
+      const luminance = rgb => {
+        const [r, g, b] = rgb.match(/[0-9.]+/g).slice(0, 3).map(n => {
+          const srgb = Number(n) / 255;
+          return srgb <= .04045 ? srgb / 12.92 : ((srgb + .055) / 1.055) ** 2.4;
+        });
+        return .2126 * r + .7152 * g + .0722 * b;
+      };
+      const levels = [luminance(color), luminance(backgroundColor)];
+      return { hovered: target.matches(':hover'), color, backgroundColor, contrast: (Math.max(...levels) + .05) / (Math.min(...levels) + .05) };
+    })()`);
+  };
+  const plotDomain = selector => read(`JSON.parse(document.querySelector(${JSON.stringify(selector)}).dataset.plotDomain)`);
+  const dragPlot = async (selector, from, to) => {
+    const points = await read(`(() => {
+      const canvas = document.querySelector(${JSON.stringify(selector)});
+      const bounds = JSON.parse(canvas.dataset.plotBounds), rect = canvas.getBoundingClientRect();
+      return ${JSON.stringify([from, to])}.map(([x,y]) => ({
+        x: Math.round(rect.left + bounds.left + x * (bounds.right - bounds.left)),
+        y: Math.round(rect.top + bounds.top + y * (bounds.bottom - bounds.top))
+      }));
+    })()`);
+    const [start, end] = points;
+    w.webContents.sendInputEvent({type:'mouseMove',...start});
+    w.webContents.sendInputEvent({type:'mouseDown',button:'left',clickCount:1,...start});
+    w.webContents.sendInputEvent({type:'mouseMove',...end});
+    await pause(100);
+    const selectionVisible = await read("!!document.querySelector('.zoomable-plot__selection')");
+    w.webContents.sendInputEvent({type:'mouseUp',button:'left',clickCount:1,...end});
+    await pause(120);
+    return selectionVisible && await read("!document.querySelector('.zoomable-plot__selection')");
+  };
   const plotLayout=async(label,standalone=false)=>{
    const d=await read(`(()=>{const cards=[...document.querySelectorAll('.demo-analysis-results > .sim-analysis-chart-card')],details=document.querySelector('.teaching-settings-details'),side=document.querySelector('.principle-demo-side');const figures=cards.map(card=>{const c=card.querySelector('canvas'),r=c.getBoundingClientRect(),p=JSON.parse(c.dataset.plotBounds),h=card.querySelector('h4').getBoundingClientRect(),legend=card.querySelector('.spectrum-frequency-legend > span').getBoundingClientRect();return{left:r.left+p.left,right:r.left+p.right,topInset:p.top,bottomInset:r.height-p.bottom,xLabel:r.left+Number(c.dataset.xLabelAnchor),headerLeft:h.left,legendLeft:legend.left,canvasWidth:r.width,canvasHeight:r.height}});return{figures,overflow:document.documentElement.scrollWidth>innerWidth+1,sideOverflow:side?side.scrollWidth>side.clientWidth+1:false,sideTop:side?.getBoundingClientRect().top,settingsTop:details?.getBoundingClientRect().top}})()`);
    const[a,b]=d.figures;check(label,d.figures.length===2&&!d.overflow&&!d.sideOverflow&&Math.abs(a.left-b.left)<1&&Math.abs(a.right-b.right)<1&&Math.abs(a.xLabel-b.xLabel)<1&&Math.abs(a.headerLeft-b.headerLeft)<1&&Math.abs(a.legendLeft-b.legendLeft)<1&&Math.abs(a.topInset-b.topInset)<1&&Math.abs(a.bottomInset-b.bottomInset)<1&&(standalone||d.sideTop<=d.settingsTop+1),d);return d;
   };
+  const selectPsdChannel = async label => {
+    await click('[aria-label="PSD 显示通道"]');
+    await read(`(() => {
+      const options = [...document.querySelectorAll('[aria-label="功率谱通道"] [role="option"]')];
+      const option = options.find(node => node.querySelector('.themed-dropdown__option-label').textContent === ${JSON.stringify(label)});
+      if (!option) throw Error('missing PSD channel ' + ${JSON.stringify(label)});
+      option.click();
+    })()`);
+  };
+  const chooseTargetCount = count => read(`(() => {
+    const group = [...document.querySelectorAll('.teaching-settings .teaching-choice')].find(node => node.querySelector('legend').textContent === '目标数量');
+    group.querySelector('input[value="' + ${JSON.stringify(count)} + '"]').click();
+  })()`);
   const settle=async()=>{await pause(420);await read('document.fonts.ready');await read('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))')};
   try{
    await w.loadFile(path.join(root,'dist-renderer/index.html'));
@@ -36,7 +91,7 @@ else{
      return {label:button.textContent.trim(),font:s.fontFamily,size:s.fontSize,height:r.height,center:r.top+r.height/2,
        scale:new DOMMatrix(getComputedStyle(button.querySelector('span')).transform).a};
    })`);
-   check('four header actions share type size, baseline and height while switching',headerMetrics.map(b=>b.label).join('/')==='游戏牌桌/纸飞机/教学模式/设备'&&headerMetrics.every(b=>b.font===headerMetrics[0].font&&b.size===headerMetrics[0].size&&b.height===headerMetrics[0].height&&Math.abs(b.center-headerMetrics[0].center)<1&&b.scale===1),headerMetrics);
+   check('four header actions share type size, baseline and height while switching',headerMetrics.map(b=>b.label).join('/')==='游戏牌桌/公路驾驶/教学模式/设备'&&headerMetrics.every(b=>b.font===headerMetrics[0].font&&b.size===headerMetrics[0].size&&b.height===headerMetrics[0].height&&Math.abs(b.center-headerMetrics[0].center)<1&&b.scale===1),headerMetrics);
    await click('.device-controls__trigger');await click('.device-controls__footer button');await pause(35);check('device content has a cancellable entrance',await read("document.querySelector('.lab-device-workspace').getAnimations().some(a=>a.playState==='running')"));await pause(35);await click('.view-nav button[aria-controls="teaching-workspace"]');await settle();
    const selected=await read(`(() => {
      const nav=document.querySelector('.view-nav'), active=nav.querySelector('[aria-current="page"]'), idle=nav.querySelector('button:not([aria-current])');
@@ -193,14 +248,41 @@ else{
     await click('.analysis-inline-details > button');check('parameter disclosure closes',await read("!document.querySelector('.analysis-inline-details__body')"));
     await click('.teaching-workspace-nav button:nth-of-type(3)');await settle();await checkTeachingCorners('演示与训练');
     check('PSD followed by time-frequency and target match',await read("(()=>{const nodes=[...document.querySelector('.demo-analysis-results').children];return nodes.length===3&&nodes[1].classList.contains('principle-spectrogram')&&nodes[2].classList.contains('demo-cca')})()"));
-    await read("(()=>{const s=document.querySelector('[aria-label=\"PSD 显示通道\"]');s.value='Pz';s.dispatchEvent(new Event('change',{bubbles:true}))})()");await settle();
+    await selectPsdChannel('Pz');await settle();
     check('one channel selection controls both plots',await read("[...document.querySelectorAll('.demo-analysis-results h4')].slice(0,2).every(n=>n.textContent.includes('Pz'))"));
     check('no data stays empty without duplicate helper copy',await read("!document.querySelector('.demo-cca-description')&&document.querySelector('.principle-spectrogram canvas').dataset.windowEnd===''"));
     await plotLayout(`aligned empty plots ${width}`);
-    const countSelect=".teaching-settings label:has(select) select";
-    await read(`(()=>{const s=document.querySelector('${countSelect}');s.value='4';s.dispatchEvent(new Event('change',{bubbles:true}))})()`);await settle();
+    await chooseTargetCount(4);await settle();
+    const selectedSegments = await read(`[...document.querySelectorAll('.teaching-choice__segment:has(input:checked)')].filter(label => label.getBoundingClientRect().width > 0).map(label => {
+      const {color, backgroundColor} = getComputedStyle(label);
+      return {label:label.textContent.trim(), color, backgroundColor};
+    })`);
+    check('selected teaching settings have opaque contrasting labels',
+      selectedSegments.some(segment => segment.label === '4 个') && selectedSegments.every(segment =>
+        segment.color !== segment.backgroundColor && segment.color.startsWith('rgb(')), selectedSegments);
+    const selectedCount = await hover('.teaching-choice__segment:has(input[value="4"]:checked)');
+    const unselectedCount = await hover('.teaching-choice__segment:has(input[value="3"]:not(:checked))');
+    check('pointer hover preserves contrast for selected and unselected settings',
+      [selectedCount, unselectedCount].every(segment => segment.hovered && segment.contrast >= 4.5), { selectedCount, unselectedCount });
+    const settingLayout = await read(`(() => {
+      const choices = document.querySelector('.teaching-settings__choices').getBoundingClientRect();
+      const frequencies = document.querySelector('.teaching-settings__frequencies').getBoundingClientRect();
+      const segments = [...document.querySelectorAll('.teaching-choice__segment')].map(segment => segment.getBoundingClientRect());
+      const summary = document.querySelector('.teaching-settings-details > summary');
+      const summaryStyle = getComputedStyle(summary);
+      const controls = document.querySelectorAll('.teaching-choice__segment, .teaching-choice legend, .teaching-settings__frequencies label, .teaching-settings__frequencies input');
+      return { groupGap: frequencies.top - choices.bottom, minTargetHeight: Math.min(...segments.map(r => r.height)),
+        insideGroup: segments.every(r => r.right <= choices.right + 1),
+        summary: summary.textContent.trim(), border: summaryStyle.borderWidth, background: summaryStyle.backgroundColor,
+        maxControlFont: Math.max(...[...controls].map(control => parseFloat(getComputedStyle(control).fontSize))) };
+    })()`);
+    check('stimulus settings keep distinct rows and usable pointer targets',
+      settingLayout.groupGap >= 12 && settingLayout.minTargetHeight >= 36 && settingLayout.insideGroup, settingLayout);
+    check('stimulus options stay compact beneath a plain disclosure title',
+      settingLayout.summary === '刺激设置' && settingLayout.border === '0px' &&
+      settingLayout.background === 'rgba(0, 0, 0, 0)' && settingLayout.maxControlFont <= 20, settingLayout);
     await plotLayout(`four-target settings leave analysis clear ${width}`);
-    await read(`(()=>{const s=document.querySelector('${countSelect}');s.value='2';s.dispatchEvent(new Event('change',{bubbles:true}))})()`);await settle();
+    await chooseTargetCount(2);await settle();
     await capture(`demo-empty-${width}`);
     await click('.teaching-segmented--modes button:nth-of-type(2)');await settle();
     const operation = await read(`(() => {
@@ -229,7 +311,33 @@ else{
    check('window boundaries match Worker PSD history',await read("document.querySelector('.principle-spectrogram canvas').dataset.windowEnd==='1322'"));
    const heat=()=>read("(()=>{const c=document.querySelector('.principle-spectrogram canvas'),d=c.getContext('2d').getImageData(100,50,400,60).data;let n=0;for(let i=0;i<d.length;i+=4)if(Math.max(d[i],d[i+1],d[i+2])-Math.min(d[i],d[i+1],d[i+2])>80)n++;return n})()");
    check('live spectrogram paints spectral energy',await heat()>500);await plotLayout('aligned populated plots',true);await capture('demo-synthetic');await read("window.teachingFixture.push(8,'one',undefined,100000)");await settle();await plotLayout('large PSD ticks keep plots aligned',true);await read("window.teachingFixture.push(9,'one',undefined,.00001)");await settle();await plotLayout('small PSD ticks keep plots aligned',true);
-   await read("(()=>{const s=document.querySelector('[aria-label=\"PSD 显示通道\"]');s.value='Pz';s.dispatchEvent(new Event('change',{bubbles:true}))})()");await settle();check('time-frequency renders newly selected channel',await read("document.querySelector('.principle-spectrogram canvas').dataset.channel==='Pz'"));
+   const psdCanvas = '.demo-analysis-results > article:first-child canvas';
+   const heatCanvas = '.principle-spectrogram canvas';
+   const psdFull = await plotDomain(psdCanvas), heatFull = await plotDomain(heatCanvas);
+   const selectedPsd = await dragPlot(psdCanvas, [.8,.76], [.2,.25]);
+   const psdZoom = await plotDomain(psdCanvas);
+   check('dragging backwards zooms both PSD axes and leaves the spectrogram unchanged',
+     selectedPsd && psdZoom.xMin > 12 && psdZoom.xMin < 14 && psdZoom.xMax > 50 && psdZoom.xMax < 53 &&
+     psdZoom.yMin > psdFull.yMin && psdZoom.yMax < psdFull.yMax &&
+     JSON.stringify(await plotDomain(heatCanvas)) === JSON.stringify(heatFull), psdZoom);
+   await click('[aria-label="重置功率谱缩放"]');await settle();
+   check('PSD reset restores its complete axes',JSON.stringify(await plotDomain(psdCanvas)) === JSON.stringify(psdFull));
+   const selectedHeat = await dragPlot(heatCanvas,[.25,.25],[.75,.75]);
+   const heatZoom = await plotDomain(heatCanvas);
+   check('spectrogram zoom retains colored history with a narrower time and frequency range',
+     selectedHeat && heatZoom.xMin > heatFull.xMin && heatZoom.xMax < heatFull.xMax &&
+     heatZoom.yMin > heatFull.yMin && heatZoom.yMax < heatFull.yMax && await heat() > 500, heatZoom);
+   await capture('demo-spectrogram-zoom');
+   await click('[aria-label="重置时频图缩放"]');await settle();
+   check('spectrogram reset restores history and complete axes',
+     JSON.stringify(await plotDomain(heatCanvas)) === JSON.stringify(heatFull) && await heat() > 500);
+   const tooSmall = await dragPlot(heatCanvas,[.5,.5],[.502,.502]);
+   check('a click-size selection does not change chart axes',
+     tooSmall && JSON.stringify(await plotDomain(heatCanvas)) === JSON.stringify(heatFull));
+   await dragPlot(heatCanvas,[.3,.3],[.7,.7]);
+   await selectPsdChannel('Pz');await settle();check('time-frequency renders newly selected channel',await read("document.querySelector('.principle-spectrogram canvas').dataset.channel==='Pz'"));
+   check('changing channel resets the selected viewing range',
+     await read("!document.querySelector('[aria-label=重置时频图缩放]')") && (await plotDomain(heatCanvas)).yMin === 0);
    await read("window.teachingFixture.push(0,'second')");await settle();check('new trial uses new sample origin',await read("document.querySelector('.principle-spectrogram canvas').dataset.windowEnd==='881'"));
    await read("window.teachingFixture.push(1,'second','transport_gap_suspected')");await settle();check('transport-corrupted frame clears history',await read("document.querySelector('.principle-spectrogram canvas').dataset.windowEnd===''")&&await heat()<200);
    await read('window.teachingFixture.simulation()');await settle();await click('.analysis-inline-details > button');await settle();

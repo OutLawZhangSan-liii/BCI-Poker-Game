@@ -430,7 +430,7 @@ export function StimulusTable({ presentationVersion = PRESENTATION_VERSION, card
               context.drawImage(sprite.image, Math.round(sprite.x * dpr), Math.round(sprite.y * dpr)); context.restore();
             } else context.drawImage(sprite.image, sprite.x, sprite.y, sprite.width, sprite.height);
             if (current.targetAppearance === "card-face") {
-              shadeCardFace(context, resolved.card.x, resolved.card.y, resolved.card.width, resolved.card.height, cardFaceBrightness(luminance, current.modulationDepth));
+              if (targetActive) shadeCardFace(context, resolved.card.x, resolved.card.y, resolved.card.width, resolved.card.height, cardFaceBrightness(luminance, current.modulationDepth));
               drawFixationPoint(context, resolved.centerX, resolved.centerY, luminance);
             }
             else if (fixationMode === "synchronous") drawFixationPoint(context, resolved.centerX, resolved.centerY, luminance);
@@ -536,7 +536,8 @@ export function StimulusTable({ presentationVersion = PRESENTATION_VERSION, card
         // can round a translated offscreen draw differently at fractional DPI.
         // Historical sets keep their original rendering path.
         const canonicalSprite = (effectiveCardSet === "crayon-deck-v2" || (effectiveCardSet === "crayon-deck-v3" || effectiveCardSet === "crayon-deck-v4")) && effectiveQuality === "sharp-v1" && current.targetAppearance !== "solid";
-        if (resolved && currentGeometry && !canonicalSprite) drawCard(resolved.centerX, resolved.centerY, target.label, luminance, currentGeometry.cardWidth, currentGeometry.cardHeight, currentGeometry.ringX ?? currentGeometry.ring, 1, 0, currentShowFrequencyLabels ? `${target.frequencyHz} Hz` : undefined, 7, 3, currentGeometry.ringY ?? currentGeometry.ring);
+        if (resolved && currentGeometry && !canonicalSprite) drawCard(resolved.centerX, resolved.centerY, target.label,
+          !targetActive && current.targetAppearance === "card-face" ? currentBaseline + currentAmplitude : luminance, currentGeometry.cardWidth, currentGeometry.cardHeight, currentGeometry.ringX ?? currentGeometry.ring, 1, 0, currentShowFrequencyLabels ? `${target.frequencyHz} Hz` : undefined, 7, 3, currentGeometry.ringY ?? currentGeometry.ring);
         if (resolved && currentGeometry) {
           const dpr = currentGeometry.devicePixelRatio;
           // Align the cached texture to backing pixels. A fractional second

@@ -4,7 +4,11 @@ const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
 const directory = path.join(root, 'release', pkg.version);
-const installerName = `Shengong-Shenyou-Setup-${pkg.version}-x64.exe`;
+const releaseLabel = 'V' + pkg.version.replace(/^(\d+\.\d+)\.0$/, '$1');
+const builtName = `Shengong-Shenyou-Setup-${pkg.version}-x64.exe`;
+const installerName = `Shengong-Shenyou-Setup-${releaseLabel}-x64.exe`;
+const builtPath = path.join(directory, builtName);
+if (fs.existsSync(builtPath)) fs.renameSync(builtPath, path.join(directory, installerName));
 const targets = [installerName, 'win-unpacked/ShengongShenyou.exe',
   'win-unpacked/resources/app.asar', 'win-unpacked/resources/app-icon.ico',
   'win-unpacked/resources/device_gateway/device_gateway.exe'];
@@ -14,7 +18,7 @@ const files = targets.map(name => {
     sha256: crypto.createHash('sha256').update(fs.readFileSync(filename)).digest('hex') };
 });
 fs.copyFileSync(path.join(__dirname, 'WINDOWS-RELEASE.md'), path.join(directory, '安装与卸载说明.md'));
-const metadata = { product: '神工 · 神游', version: pkg.version, platform: 'win32-x64',
+const metadata = { product: '神工 · 神游', version: pkg.version, releaseLabel, platform: 'win32-x64',
   packagedAt: new Date().toISOString(), electron: fs.readFileSync(path.join(root, 'node_modules/electron/dist/version'), 'utf8').trim(),
   pythonGateway: 'bundled, onedir', signed: false, files };
 fs.writeFileSync(path.join(directory, 'build-info.json'), JSON.stringify(metadata, null, 2) + '\n');

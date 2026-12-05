@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0",
+  "packageResources": {
+    "version": "2.0.0",
+    "files": 380,
+    "desktopAndRenderer": 311,
+    "changed": [
+      "package.json"
+    ]
+  },
+  "smoke": {
+    "packaged": true,
+    "bundledGateway": true,
+    "ui": {
+      "sections": [
+        "教学模式",
+        "公路驾驶",
+        "游戏牌桌"
+      ],
+      "gatewayStatus": "ready",
+      "preloadAvailable": true,
+      "brokenImages": 0,
+      "textLength": 70
+    }
+  },
+  "automatedTests": {
+    "javascript": 129,
+    "python": 50
+  },
+  "document": {
+    "pages": 44,
+    "figures": 28,
+    "verifiedTocEntries": 60,
+    "commentsChecked": 18,
+    "sourceFiles": 130,
+    "sourceLinesNonblank": 14587
+  }
+}

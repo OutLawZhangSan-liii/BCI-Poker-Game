@@ -1,4 +1,4 @@
-import { plotFont, drawFrequencyTicks, drawPlotAxes, plotBackground, principlePlotBounds, plotReferenceFrequencies, PLOT_REFERENCE_COLOR } from "./AnalysisPlotStyle";
+import { plotFont, drawFrequencyTicks, drawPlotAxes, drawZoomTicks, formatZoomTick, plotBackground, principlePlotBounds, plotReferenceFrequencies, PLOT_REFERENCE_COLOR, type PlotDomain } from "./AnalysisPlotStyle";
 import type { PowerSpectrum } from "../teaching/simulatedAnalysis";
 import type { RealEegSnapshot } from "../teaching/realEegAnalysis";
 
@@ -78,7 +78,7 @@ export class RealSpectrogram {
     }
     this.count = Math.min(COLUMNS, this.count + advance); this.latestBin = bin; this.revision++;
   }
-  draw(canvas: HTMLCanvasElement, emptyMessage = "正在积累完整时频窗口", targetFrequencies: readonly number[] = []) {
+  draw(canvas: HTMLCanvasElement, emptyMessage = "正在积累完整时频窗口", targetFrequencies: readonly number[] = [], zoom: PlotDomain | null = null) {
     const width = canvas.clientWidth, height = canvas.clientHeight;
     if (!width || !height) return;
     const ratio = devicePixelRatio || 1;
@@ -89,23 +89,37 @@ export class RealSpectrogram {
     context.setTransform(ratio, 0, 0, ratio, 0, 0); context.fillStyle = plotBackground(context); context.fillRect(0, 0, width, height);
     const principle = Boolean(canvas.closest(".principle-demo-analysis"));
     const plot = principle ? principlePlotBounds(width,height) : { left:66, right:Math.max(67,width-100), top:28, bottom:Math.max(29,height-48) };
+    const endTime = this.originTime + Math.max(0, this.latestBin) * this.hop / this.sampleRate;
+    const startTime = this.count ? endTime - (this.count - 1) * this.hop / this.sampleRate : 0;
+    const domain = zoom ?? { xMin: startTime, xMax: endTime, yMin: 0, yMax: this.maxHz };
+    const { xMin, xMax, yMin, yMax } = domain;
+    const plotWidth = plot.right - plot.left, plotHeight = plot.bottom - plot.top;
     context.imageSmoothingEnabled = false;
     if (this.count) {
       const start = (this.writeIndex - this.count + COLUMNS) % COLUMNS;
-      const first = Math.min(this.count, COLUMNS - start), scale = (plot.right - plot.left) / this.count;
-      context.drawImage(this.bitmap, start, 0, first, ROWS, plot.left, plot.top, first * scale, plot.bottom - plot.top);
-      if (first < this.count) context.drawImage(this.bitmap, 0, 0, this.count - first, ROWS, plot.left + first * scale, plot.top, (this.count - first) * scale, plot.bottom - plot.top);
+      const first = Math.min(this.count, COLUMNS - start);
+      const left = zoom ? plot.left + (startTime - xMin) / (xMax - xMin) * plotWidth : plot.left;
+      const top = zoom ? plot.top + (yMax - this.maxHz) / (yMax - yMin) * plotHeight : plot.top;
+      const width = zoom ? (endTime - startTime) / (xMax - xMin) * plotWidth : plotWidth;
+      const height = zoom ? this.maxHz / (yMax - yMin) * plotHeight : plotHeight;
+      const scale = width / this.count;
+      context.save();
+      context.beginPath();
+      context.rect(plot.left, plot.top, plotWidth, plotHeight);
+      context.clip();
+      context.drawImage(this.bitmap, start, 0, first, ROWS, left, top, first * scale, height);
+      if (first < this.count) context.drawImage(this.bitmap, 0, 0, this.count - first, ROWS, left + first * scale, top, (this.count - first) * scale, height);
+      context.restore();
     }
     else { context.fillStyle = "#697565"; context.font = plotFont(context, 12); context.textAlign = "center"; context.fillText(emptyMessage, (plot.left + plot.right) / 2, (plot.top + plot.bottom) / 2); }
     context.font = plotFont(context, 12); context.textBaseline = "middle";
-    const endTime = this.originTime + Math.max(0, this.latestBin) * this.hop / this.sampleRate;
-    const startTime = this.count ? endTime - (this.count - 1) * this.hop / this.sampleRate : 0;
-    drawFrequencyTicks(context, plot, this.maxHz, "y", "#ffffff33", canvas.closest(".principle-demo-analysis") ? 10 : 5);
+    if (zoom) drawZoomTicks(context, plot, yMin, yMax, "y", "#ffffff33");
+    else drawFrequencyTicks(context, plot, this.maxHz, "y", "#ffffff33", principle ? 10 : 5);
     if (principle) {
       context.save(); context.beginPath(); context.rect(plot.left,plot.top,plot.right-plot.left,plot.bottom-plot.top); context.clip();
       context.strokeStyle=PLOT_REFERENCE_COLOR; context.lineWidth=1; context.setLineDash([3,3]);
-      for (const frequency of plotReferenceFrequencies(targetFrequencies).filter(f=>f<=this.maxHz)) {
-        const y=plot.bottom-frequency/this.maxHz*(plot.bottom-plot.top);
+      for (const frequency of plotReferenceFrequencies(targetFrequencies).filter(frequency => frequency >= yMin && frequency <= yMax)) {
+        const y = plot.bottom - (frequency - yMin) / (yMax - yMin) * plotHeight;
         context.beginPath();context.moveTo(plot.left,y);context.lineTo(plot.right,y);context.stroke();
       }
       context.restore();
@@ -113,13 +127,14 @@ export class RealSpectrogram {
     for (let index = 0; index <= 2; index++) {
       const x = plot.left + index / 2 * (plot.right - plot.left);
       context.fillStyle = "#353535"; context.textAlign = index === 0 ? "left" : index === 2 ? "right" : "center";
-      context.fillText((startTime + index / 2 * (endTime - startTime)).toFixed(1), x, plot.bottom + 14);
+      const time = xMin + index / 2 * (xMax - xMin);
+      context.fillText(zoom ? formatZoomTick(time, (xMax - xMin) / 2) : time.toFixed(1), x, plot.bottom + 14);
     }
     const barX = plot.right + 14, barHeight = plot.bottom - plot.top;
     context.drawImage(this.colorbar, barX, plot.top, 12, barHeight);
     context.fillStyle = "#353535"; context.textAlign = "left"; context.font = plotFont(context, 11);
     context.fillText("PSD (dB)", plot.right + 4, 12);
     for (let index = 0; index <= 4; index++) context.fillText(String(MAX_DB - index / 4 * (MAX_DB - MIN_DB)), barX + 18, plot.top + index / 4 * barHeight);
-    drawPlotAxes(context, plot, width, height, "时间 (s)", "频率 (Hz)");
+    drawPlotAxes(context, plot, width, height, "时间 (s)", "频率 (Hz)", domain);
   }
 }

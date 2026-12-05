@@ -6,8 +6,6 @@ import { ObservationFilter, observationFilterInfo } from "../../teaching/observa
 /// <reference lib="webworker" />
 import { parseEegChunk, type EegChunk } from "../protocol";
 import { assertSyntheticFrequencyDetection, scoreFilteredBanks, rankScores, ContinuousFbccaFilterBank, FBCCA_FILTER_WARMUP_SAMPLES } from "./fbcca";
-import { assertSyntheticEtrcaDetection, scoreEtrca, trainEtrca, type CalibrationTrial, type EtrcaModel } from "./etraca";
-import { preprocessChannels } from "./preprocess";
 import { SignalRingBuffer } from "./ringBuffer";
 import type { BciDecision, SignalConfig, WorkerInput, WorkerOutput, PsdDisplayChannel } from "./types";
 
@@ -15,7 +13,6 @@ let config: SignalConfig | null = null, buffer: SignalRingBuffer | null = null;
 let sessionId: string | null = null, trialId: string | null = null, lastSequence: bigint | null = null;
 let nextWindowEnd = 0, processedWindows = 0, invalidChunks = 0, sequenceDiscontinuities = 0, gapSinceWindow = false;
 let votes: number[] = [];
-let calibrationTrials: CalibrationTrial[] = [], etracaModel: EtrcaModel | null = null;
 let markerSampleIndex: bigint | null = null, pendingChunks: EegChunk[] = [];
 // The buffer can begin during preview. Results are still reported relative to TRIG.
 let bufferSampleIndex: bigint | null = null;
@@ -141,26 +138,26 @@ function processAvailable(): void {
       let variance = 0; for (const value of channel) variance += (value - mean) ** 2;
       return { lead: ANALYSIS_LEADS[index], meanUv: mean, rmsAcUv: Math.sqrt(variance / channel.length), peakToPeakUv: max - min };
     });
-    const flatChannel = !invalidWindow && channelQuality.some(channel => channel.peakToPeakUv === 0);
+    const allChannelsFlat = !invalidWindow && channelQuality.every(channel => channel.peakToPeakUv === 0);
     const transportGap = gapSinceWindow || start < lastGapEnd;
     const correlations: number[] = [];
-    const channels = invalidWindow ? [] : preprocessChannels(rawChannels);
-    const ranking = invalidWindow ? { candidateIndex: 0, confidence: 0, margin: 0, rawScores: config.targetFrequenciesHz.map(() => 0) } : etracaModel
-      ? scoreEtrca(channels, etracaModel)
+    const ranking = invalidWindow
+      ? { candidateIndex: 0, confidence: 0, margin: 0, rawScores: config.targetFrequenciesHz.map(() => 0) }
       : rankScores(scoreFilteredBanks(classifierBuffers.map(bank => bank.windowEnding(end - classifierOrigin, windowSamples, [0, 1, 2, 3])), config.sampleRateHz, config.targetFrequenciesHz, config.harmonics, correlations, !usesButterworth(config.classifierProfile)));
-    const qualityReject = invalidWindow || flatChannel || transportGap || ranking.confidence < config.confidenceThreshold || ranking.margin < config.marginThreshold;
+    const qualityReject = invalidWindow || allChannelsFlat || transportGap || ranking.confidence < config.confidenceThreshold || ranking.margin < config.marginThreshold;
     votes.push(qualityReject ? -1 : ranking.candidateIndex); if (votes.length > config.requiredVotes) votes.shift();
     const stable = votes.length >= config.requiredVotes && votes.every((vote) => vote === ranking.candidateIndex);
     const rejected = qualityReject || !stable;
+    const classifier = gameClassifierIdentity(config.classifierProfile ?? "fir-baseline-v1");
     const decision: BciDecision = { sessionId, trialId, candidateIndex: rejected ? null : ranking.candidateIndex,
       confidence: ranking.confidence, windowStartSample: start - trialSampleOffset, windowEndSample: end - trialSampleOffset,
-      classifierName: etracaModel ? "etraca-prototype" : gameClassifierIdentity(config.classifierProfile ?? "fir-baseline-v1").name, classifierVersion: etracaModel ? "0.1.0" : gameClassifierIdentity(config.classifierProfile ?? "fir-baseline-v1").version, rejected,
+      classifierName: classifier.name, classifierVersion: classifier.version, rejected,
       rankedCandidateIndex: ranking.candidateIndex, margin: ranking.margin, scores: ranking.rawScores,
       effectiveWindowSamples: windowSamples, filterWarmupSamples: FBCCA_FILTER_WARMUP_SAMPLES,
       confidenceThreshold: config.confidenceThreshold, marginThreshold: config.marginThreshold,
       channelQuality: invalidWindow ? undefined : channelQuality,
-      reason: invalidWindow ? "invalid_samples" : flatChannel ? "flat_channel" : transportGap ? "transport_gap_suspected" : qualityReject ? "low_confidence" : !stable ? "unstable_vote" : undefined };
-    if (config.publishMatches) decision.matches = invalidWindow || transportGap || etracaModel ? [] : config.targetFrequenciesHz.map((frequencyHz, index) => ({ frequencyHz, correlation: correlations[index], score: ranking.rawScores[index] }));
+      reason: invalidWindow ? "invalid_samples" : allChannelsFlat ? "flat_channel" : transportGap ? "transport_gap_suspected" : qualityReject ? "low_confidence" : !stable ? "unstable_vote" : undefined };
+    if (config.publishMatches) decision.matches = invalidWindow || transportGap ? [] : config.targetFrequenciesHz.map((frequencyHz, index) => ({ frequencyHz, correlation: correlations[index], score: ranking.rawScores[index] }));
     if (config.publishAnalysis) {
       const fftLength = 2 ** Math.ceil(Math.log2(windowSamples));
       const channelSpectra: Record<PsdDisplayChannel, import("../../teaching/simulatedAnalysis").PowerSpectrum | null> = { P3: null, P4: null, Oz: null, Pz: null, mean: null };
@@ -196,7 +193,7 @@ self.onmessage = (event: MessageEvent<WorkerInput>) => {
       // Algorithms do not change between trials. Repeating these synthetic
       // checks on every teaching start competes with the first stimulus frames.
       if (!syntheticChecksPassed) {
-        assertSyntheticFrequencyDetection(); assertSyntheticEtrcaDetection();
+        assertSyntheticFrequencyDetection();
         syntheticChecksPassed = true;
       }
       selectedChannels(message.config.leadNames);
@@ -206,7 +203,7 @@ self.onmessage = (event: MessageEvent<WorkerInput>) => {
       const displayFilter = config.publishAnalysis && observationFilterInfo(config.sampleRateHz);
       psdBuffer = displayFilter ? new SignalRingBuffer(4, config.sampleRateHz * 20) : null;
       psdFilters = displayFilter ? ANALYSIS_LEADS.map(() => new ObservationFilter(config!.sampleRateHz)) : [];
-      calibrationTrials = []; etracaModel = null; resetRuntime(); send({ type: "ready" }); return;
+      resetRuntime(); send({ type: "ready" }); return;
     }
     if (message.type === "reset") { resetRuntime(); return; }
     if (message.type === "set_trial_marker") {
@@ -237,24 +234,6 @@ self.onmessage = (event: MessageEvent<WorkerInput>) => {
       votes = []; nextProgressSample = 0;
       send({ type: "stimulus_window_invalidated", sessionId: message.sessionId, trialId: message.trialId, revision: message.revision });
       return;
-    }
-    if (message.type === "clear_calibration") { calibrationTrials = []; etracaModel = null; send({ type: "calibration_progress", progress: { counts: config?.targetFrequenciesHz.map(() => 0) ?? [], requiredPerTarget: 2 } }); return; }
-    if (message.type === "add_calibration_trial") {
-      if (!config || !buffer) throw new Error("worker is not configured");
-      if (message.labelIndex < 0 || message.labelIndex >= config.targetFrequenciesHz.length) throw new Error("calibration label is out of range");
-      const requiredSamples = Math.round(config.sampleRateHz * 3.5);
-      if (buffer.availableSamples < requiredSamples) throw new Error(`calibration trial has only ${buffer.availableSamples} samples; ${requiredSamples} required`);
-      const sampleCount = Math.min(buffer.availableSamples, Math.round(config.sampleRateHz * 4));
-      calibrationTrials.push({ labelIndex: message.labelIndex, channels: preprocessChannels(buffer.latest(sampleCount, selectedChannels(config.leadNames))) });
-      const counts = config.targetFrequenciesHz.map((_, label) => calibrationTrials.filter((trial) => trial.labelIndex === label).length);
-      send({ type: "calibration_progress", progress: { counts, requiredPerTarget: 2 } }); return;
-    }
-    if (message.type === "train_etraca") {
-      if (!config) throw new Error("worker is not configured");
-      const counts = config.targetFrequenciesHz.map((_, label) => calibrationTrials.filter((trial) => trial.labelIndex === label).length);
-      if (counts.some((count) => count < message.requiredPerTarget)) throw new Error(`calibration incomplete: ${counts.join("/")}`);
-      etracaModel = trainEtrca(calibrationTrials, config.targetFrequenciesHz.length, config.sampleRateHz, selectedChannels(config.leadNames));
-      send({ type: "etraca_model", model: etracaModel }); return;
     }
     if (message.type === "stop_trial") { sessionId = null; trialId = null; votes = []; resetPsdStream(); return; }
     if (message.type === "start_trial") { if (!config || !buffer) throw new Error("worker is not configured"); resetRuntime(); sessionId = message.sessionId; trialId = message.trialId; return; }

@@ -30,7 +30,7 @@ html[data-presentation="crayon-paper-v1"] :is(input[type="checkbox"],input[type=
 /* Remove nested surfaces, retaining their layout and scrolling responsibilities. */
 html[data-presentation="crayon-paper-v1"] .shell :is(
   .card,.experiment-card,.teaching-panel,.signal-inspector,.challenge-panel,.chart-card,.sim-analysis-panel,.game-panel,.sim-analysis-chart-card,
-  .lab-workspace-nav,.lab-device-toolbar,.analysis-collapsible,.real-eeg-filter-switch,.teaching-course-workspace,.teaching-run-workspace,
+  .lab-workspace-nav,.analysis-collapsible,.real-eeg-filter-switch,.teaching-course-workspace,.teaching-run-workspace,
   .teaching-observe-workspace,.teaching-lesson,.teaching-interactive,.teaching-quiz,.teaching-principle-feedback,.metric-card,
   .real-eeg-analysis,.teaching-run-side,.principle-demo-analysis,.demo-cca,.demo-cca-row,.demo-classification-result,
   .teaching-panel .training-top,.teaching-panel .teaching-settings-details,.teaching-panel .teaching-settings,
@@ -152,7 +152,7 @@ html[data-presentation="crayon-paper-v1"] :is(.challenge-nav,.real-eeg-filter-sw
   content:""; position:absolute; left:8px; right:8px; bottom:2px; height:2px; border-radius:0; background:var(--theme-ink) url("/textures/crayon-strokes.svg"); pointer-events:none;
 }
 html[data-presentation="crayon-paper-v1"] :is(.challenge-nav,.shell .real-eeg-filter-switch,.shell .teaching-analysis-source-switch) button:hover:enabled { color:var(--theme-ink); background:transparent; }
-html[data-presentation="crayon-paper-v1"] .themed-dropdown__menu:not(.themed-dropdown--course) .themed-dropdown__option:is(:hover,[aria-selected="true"]) .themed-dropdown__option-label,
+html[data-presentation="crayon-paper-v1"] .themed-dropdown__menu:not(.themed-dropdown--course,.themed-dropdown__menu--grid) .themed-dropdown__option:is(:hover,[aria-selected="true"]) .themed-dropdown__option-label,
 html[data-presentation="crayon-paper-v1"] .shell :is(.teaching-flow__steps,.teaching-frequency-pick,.teaching-feedback-tabs,.source-practice__choices,.teaching-noise-lab__scenarios) button:where(:not(.teaching-wave-controls > button)):is(:hover:enabled,[aria-pressed="true"]) {
   color:var(--theme-ink); text-decoration:underline; text-decoration-color:var(--theme-ink); text-decoration-thickness:2px; text-underline-offset:6px;
 }
@@ -171,7 +171,6 @@ html[data-presentation="crayon-paper-v1"] .shell :is(.analysis-collapsible,.lab-
 /* Device facts and commands share the page; advanced details remain collapsible. */
 html[data-presentation="crayon-paper-v1"] .shell--lab .lab-device-main { gap:clamp(24px,5vw,80px); }
 html[data-presentation="crayon-paper-v1"] .shell--lab .lab-device-main .card { padding:20px 0; }
-html[data-presentation="crayon-paper-v1"] .shell--lab .lab-device-toolbar { padding:14px 0; margin-block:8px 20px; }
 html[data-presentation="crayon-paper-v1"] .shell--lab .lab-device-main dl div { border:0; padding:12px 0; }
 html[data-presentation="crayon-paper-v1"] .shell--lab .lab-log-summary { padding:12px 0; border-top:1px solid var(--paper-divider); }
 html[data-presentation="crayon-paper-v1"] .shell :is(.stimulus-note,.calibration-bar,.timing-diagnostic-note) { background:transparent; }

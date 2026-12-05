@@ -16,6 +16,8 @@ from .card_trigger import CardTrigger
 from .config import GatewayConfig
 from .device_client import DeviceClient, DeviceState
 from .legacy_adapter import LegacyBciAdapter
+# Load native decoder libraries before the Windows sidecar blocks on its stdin pipe.
+from .live_fbcca import LiveFbcca
 from .messages import PROTOCOL_VERSION, command_result, encode_eeg_chunk, parse_json_message
 from .session_writer import SessionWriter
 from .stream import EegStreamBuffer
@@ -55,6 +57,7 @@ class DeviceGatewayController:
         self.card_trigger: Optional[CardTrigger] = None
         self.paired = None
         self.paired_onset = None
+        self.live_fbcca = None
         self._reader = None
         self._reader_stop = threading.Event()
         self._lock = threading.RLock()
@@ -95,12 +98,16 @@ class DeviceGatewayController:
             self.session_id = session_id
             self.paired = None
             self.paired_onset = None
+            self.live_fbcca = None
+            leads = {name.strip().upper() for name in self.properties.lead_names}
+            if self.properties.sample_rate_hz > 104 and {"P3", "P4", "OZ", "PZ", "TRIG"} <= leads:
+                self.live_fbcca = LiveFbcca(self.properties)
             sessions_root = Path(os.environ.get("BRAIN_GAME_SESSIONS_DIR", "sessions"))
             self._session_writer = SessionWriter(
                 sessions_root,
                 session_id,
                 asdict(self.properties),
-                application_version="0.1.0-stage9",
+                application_version="2.0.0",
                 protocol_version=PROTOCOL_VERSION,
             )
             self.last_error = None
@@ -130,6 +137,8 @@ class DeviceGatewayController:
                     if chunk is not None:
                         if self._session_writer is not None:
                             self._session_writer.write_eeg_chunk(chunk)
+                        if self.live_fbcca is not None:
+                            self.live_fbcca.observe(chunk)
                         if self.card_trigger is not None:
                             self.card_trigger.observe(chunk, received_counter_ns)
                         if self.paired is not None:
@@ -201,15 +210,28 @@ class DeviceGatewayController:
             raise ValueError("硬件标签仅用于刺激首帧")
         record = {k: v for k, v in marker.items() if k not in ("requestId", "type", "protocolVersion")}
         record.update(alignmentSource="7110-TRIG", triggerCode=1)
+        mode = marker.get("liveMode")
+        if mode is not None and self.live_fbcca is None:
+            raise ValueError("双向识别需要 P3、P4、Oz、Pz 和高于 104 Hz 的采样率")
+        if marker.get("pairedProtocol") is not None:
+            from .paired_protocol import VERSION, MULTI_VERSION
+            if marker["pairedProtocol"] not in (VERSION, MULTI_VERSION):
+                raise ValueError("牌桌识别协议不一致，请更新游戏与网关")
         try:
             echo = self.card_trigger.mark(trial_id)
         except (ValueError, RuntimeError, OSError) as exc:
             event_type = "stimulus_trigger_failed" if marker_type == "paper_plane_stimulus_start" else "card_trigger_failed"
             writer.write_event(event_type, {"trialId": trial_id, "reason": str(exc)})
             raise
+        if mode is not None:
+            from .live_fbcca import VERSION
+            self.live_fbcca.start(trial_id, echo["markerSampleIndex"], mode, marker["targetFrequenciesHz"])
+            record.update(liveProtocol=VERSION, rightContextSeconds=.2)
+            if mode == "flight":
+                record.update(windowMode="dynamic", analysisWindowSecondsList=list(self.live_fbcca.window_lengths))
         writer.write_marker({**record, **echo})
-        if marker.get("pairedProtocol") == "paired-trig-6-32-v1":
-            self.paired_onset = (trial_id, echo["markerSampleIndex"])
+        if marker.get("pairedProtocol") is not None:
+            self.paired_onset = (trial_id, echo["markerSampleIndex"], marker["pairedProtocol"])
         return {**echo, "markerSampleIndex": str(echo["markerSampleIndex"]), "alignmentSource": "7110-TRIG"}
 
     def bci_decision(self, decision: Dict[str, Any]) -> None:
@@ -360,9 +382,20 @@ class _GatewayHandler(socketserver.BaseRequestHandler):
             elif command in ("card_stimulus_onset", "stimulus_trigger_onset"):
                 marker_data = self.server.controller.card_stimulus_onset(message)
                 result = command_result(request_id, command, True, data=marker_data)
-            elif command in ("paired_prepare", "paired_capture", "paired_commit", "paired_fit"):
+            elif command in ("paired_prepare", "paired_capture", "paired_commit"):
                 from .paired_protocol import handle
                 data = handle(self.server.controller, command, message)
+                result = command_result(request_id, command, True, data=data)
+            elif command in ("live_window", "live_invalidate"):
+                controller = self.server.controller
+                if not controller.live_fbcca or controller.session_id != message.get("sessionId") or controller._reader_stop.is_set():
+                    raise ValueError("实时识别会话已结束")
+                trial = str(uuid.UUID(message["trialId"]))
+                if command == "live_invalidate":
+                    controller.live_fbcca.invalidate(trial)
+                    data = {}
+                else:
+                    data = controller.live_fbcca.poll(trial)
                 result = command_result(request_id, command, True, data=data)
             elif command == "stimulus_marker":
                 marker_data = self.server.controller.stimulus_marker(message)
@@ -408,11 +441,8 @@ class LocalWebSocketGateway(socketserver.ThreadingTCPServer):
         self.controller = controller
         self.token = token or secrets.token_urlsafe(32)
         self.outbound_queue_size = outbound_queue_size
-        # eTRCA templates are intentionally persisted through an authenticated
-        # control command. A two-target model is already about 120 KiB and a
-        # future filter-bank/six-target model can be substantially larger.
-        # Keep the unauthenticated hello small, while allowing bounded model
-        # payloads after token authentication.
+        # A small unauthenticated hello and a bounded control limit preserve
+        # compatibility with earlier clients that save calibration artifacts.
         self.max_hello_message_bytes = 16 * 1024
         self.max_control_message_bytes = 4 * 1024 * 1024
         self.handshake_timeout_seconds = 3.0

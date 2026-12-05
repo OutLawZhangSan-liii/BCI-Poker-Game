@@ -1,12 +1,16 @@
 /* Warm-paper game composition. Canvas owns all target geometry. */
 body:has(.shell--game) { overflow: hidden; }
-.shell--game { height: 100dvh; min-height: 0; padding-bottom: 16px; }
+.shell--game {
+  --game-focus-inset: 16px;
+  --game-prompt-offset: 2px;
+  height: 100dvh; min-height: 0; padding-bottom: 16px;
+}
 .shell--game .dashboard { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .shell--game .app-header { flex: none; }
 .shell--game .game-workspace { flex: 1; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; gap: 0; }
 .shell--game .game-console--setup { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 20px; padding: 8px 14px 14px; background: transparent; border: 0; }
 .shell--game .game-console--setup > .game-console__actions { justify-self: end; }
-.game-setup-status { color: var(--color-text-muted); font-size: 13px; }
+.game-setup-status { margin: 0; text-align: center; color: var(--color-text-muted); font-size: 13px; line-height: 1.4; }
 .game-console__settings, .game-console__actions { display: flex; align-items: center; gap: 12px; }
 .game-console__actions button { min-height: 38px; padding: 8px 14px; background: transparent; }
 .game-console__field.themed-dropdown { display: flex; align-items: center; gap: 8px; }
@@ -20,7 +24,7 @@ body:has(.shell--game) { overflow: hidden; }
 .game-start-action button { min-width: 206px; min-height: 52px; padding: 13px 36px; border-radius: 999px; font-size: 18px; box-shadow: 0 6px 18px rgba(32,33,38,.10); }
 .shell--game .game-workspace.game-focus { position: fixed; z-index: 30; inset: 0; display: grid; grid-template-rows: minmax(0, 1fr); background: var(--color-app); }
 .game-workspace.game-focus .game-table-frame { padding: 178px 24px 16px; }
-.game-focus-overlay { position: absolute; z-index: 2; inset: 72px 28px 16px; pointer-events: none; color: var(--color-ink); }
+.game-focus-overlay { position: absolute; z-index: 2; inset: 72px 28px var(--game-focus-inset); pointer-events: none; color: var(--color-ink); }
 .game-focus-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 16px; }
 .game-focus-left { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .game-hud-pill, .game-exit { padding: 7px 12px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-paper); color: var(--color-ink); font-size: 14px; line-height: 1.4; }
@@ -96,8 +100,13 @@ body:has(.shell--game) { overflow: hidden; }
 
 /* A dedicated footer leaves every stimulus region clear. */
 .game-workspace.game-focus .game-table-frame:is([data-game-size="game-open-v3"],[data-game-size="game-open-v4"]) { padding-top:154px; padding-bottom:84px; }
-.game-focus-overlay--bottom .game-focus-stage { position:absolute; left:50%; bottom:10px; transform:translateX(-50%); margin:0; width:max-content; max-width:94%; font-size:clamp(22px,2vw,30px); font-weight:700; line-height:1.4; color:var(--color-ink); }
-.game-table-frame[data-game-size="game-open-v4"] .game-focus-stage { bottom:2px; }
+.game-play-prompt {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 94%; margin: 0; text-align: center;
+  color: var(--color-ink); font: 700 clamp(22px, 2vw, 30px) / 1.4 var(--font-title);
+}
+.game-focus-overlay--bottom .game-focus-stage { bottom: 10px; }
+.game-table-frame[data-game-size="game-open-v4"] .game-focus-stage { bottom: var(--game-prompt-offset); }
 .game-focus-overlay--bottom .game-countdown { gap:14px; }
 .game-focus-overlay--bottom .game-countdown strong { font-size:38px; }
 .game-focus-overlay--bottom .game-countdown span { font-size:inherit; }
@@ -114,6 +123,6 @@ body:has(.shell--game) { overflow: hidden; }
 @keyframes game-feedback-ink { from {stroke-dashoffset:1;} to {stroke-dashoffset:0;} }
 @media (max-height:700px) {
  .game-workspace.game-focus .game-table-frame:is([data-game-size="game-open-v3"],[data-game-size="game-open-v4"]) {padding-top:148px;}
- .game-focus-overlay--bottom .game-focus-stage {font-size:22px;}
+ .game-play-prompt {font-size:22px;}
 }
 @media (prefers-reduced-motion:reduce) { .game-focus-overlay .game-table-feedback, .game-feedback-symbol path {animation:none;} }

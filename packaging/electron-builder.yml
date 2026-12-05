@@ -11,6 +11,8 @@ files:
   - dist-renderer/**/*
   - package.json
 extraResources:
+  - from: build/driving-targets.exe
+    to: driving-targets.exe
   - from: packaging/icon.ico
     to: app-icon.ico
   - from: build/gateway/device_gateway

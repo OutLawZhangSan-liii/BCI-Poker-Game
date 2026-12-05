@@ -1,6 +1,6 @@
 /** Pure challenge rules shared by the renderer, persistence validation and tests. */
 const LEGACY_RULE = "three-stage-v1-no-retry";
-export const CHALLENGE_RULE_VERSION = "two-stage-trig-v2";
+export const CHALLENGE_RULE_VERSION = "two-stage-window-end-v3";
 export type ChallengeMode = "simple" | "difficult1" | "difficult2";
 export const CHALLENGE_MODES: ChallengeMode[] = ["simple", "difficult1"];
 export function challengeModes(rule: string): ChallengeMode[] { return rule === LEGACY_RULE ? ["simple","difficult1","difficult2"] : CHALLENGE_MODES; }
@@ -12,6 +12,7 @@ export interface AttemptRecord {
   outcome: "pending" | "correct" | "incorrect" | "rejected" | "invalid";
   selectedIndex: number | null; logicalStartMs: number | null; firstFrameMs: number | null;
   endedMs: number | null; elapsedMs: number | null; reason: string | null;
+  windowEndMs?: number;
 }
 export interface RoundRecord {
   mode: ChallengeMode; index: number; reference: ChallengeCard; candidates: ChallengeCard[];
@@ -46,12 +47,12 @@ export function challengeMetrics(record: ChallengeRecord, mode?: ChallengeMode):
     if (!isRoundComplete(round)) continue;
     completed++;
     if (valid[0]?.outcome === "correct") firstCorrect++;
-    const elapsed = valid.reduce((sum, a) => sum + a.elapsedMs!, 0);
+    const elapsed = valid.reduce((sum, a) => sum + (a.windowEndMs ?? a.elapsedMs!), 0);
     totalMs += elapsed;
     const last = valid.at(-1)!;
     if (last.outcome === "correct") {
       correct++; correctMs += elapsed;
-      score += 100 + Math.round(50 * Math.max(0, Math.min(1, (3500 - last.elapsedMs!) / 2000)));
+      score += 100 + Math.round(50 * Math.max(0, Math.min(1, (3500 - (last.windowEndMs ?? last.elapsedMs!)) / 2000)));
     }
   }
   return { completed, firstCorrect, correct, incorrect: completed - correct - rejected, rejected,
@@ -80,7 +81,7 @@ export function createChallenge(id: string, studentId: string, name: string, con
     createdAt: now, updatedAt: now, completedAt: null, status: "paused", restUntil: 0, configuration, rounds: [] };
   validateChallenge(record); return record;
 }
-export function finishAttempt(record: ChallengeRecord, attemptId: string, result: Pick<AttemptRecord, "outcome" | "selectedIndex" | "logicalStartMs" | "firstFrameMs" | "endedMs" | "reason">, now = Date.now()): ChallengeRecord {
+export function finishAttempt(record: ChallengeRecord, attemptId: string, result: Pick<AttemptRecord, "outcome" | "selectedIndex" | "logicalStartMs" | "firstFrameMs" | "endedMs" | "windowEndMs" | "reason">, now = Date.now()): ChallengeRecord {
   const next = structuredClone(record);
   const round = next.rounds.find(r => r.attempts.some(a => a.id === attemptId));
   const attempt = round?.attempts.find(a => a.id === attemptId);
@@ -114,7 +115,7 @@ export function validateChallenge(value: unknown): asserts value is ChallengeRec
   check([r.createdAt, r.updatedAt].every(x => typeof x === "string" && Number.isFinite(Date.parse(x))), "日期");
   check(r.configuration && Object.keys(r.configuration).sort().join() === "classifier,ruleVersion,stimulus", "配置");
   check(Object.values(r.configuration).every(x => typeof x === "string" && x.length > 0 && x.length <= 30000), "配置内容");
-  check([CHALLENGE_RULE_VERSION, LEGACY_RULE].includes(r.configuration.ruleVersion), "规则版本");
+  check([CHALLENGE_RULE_VERSION, "two-stage-trig-v2", LEGACY_RULE].includes(r.configuration.ruleVersion), "规则版本");
   check(Array.isArray(r.rounds) && r.rounds.length <= challengeModes(r.configuration.ruleVersion).length*10, "轮数");
   const ids = new Set<string>(), trials = new Set<string>();
   const card = (c: ChallengeCard) => c && Number.isInteger(c.rank) && c.rank >= 1 && c.rank <= 13 && ["♠", "♥", "♣", "♦"].includes(c.suit);
@@ -137,6 +138,10 @@ export function validateChallenge(value: unknown): asserts value is ChallengeRec
       if (a.outcome === "invalid") { check(typeof a.reason === "string" && a.reason.length > 0 && a.elapsedMs === null, "无效原因"); return; }
       check(finite(a.logicalStartMs) && finite(a.firstFrameMs) && finite(a.endedMs) && a.firstFrameMs >= a.logicalStartMs && a.endedMs >= a.firstFrameMs
         && finite(a.elapsedMs) && Math.abs(a.elapsedMs - (a.endedMs - a.firstFrameMs)) < .000001, "单调时钟耗时");
+      if (r.configuration.ruleVersion === CHALLENGE_RULE_VERSION) {
+        const ends = a.outcome === "rejected" ? [2200] : [1450,1700,1950,2200];
+        check(finite(a.windowEndMs) && ends.some(t => Math.abs(t-a.windowEndMs!) < 10), "计分窗结束时间");
+      } else check(a.windowEndMs === undefined, "历史规则的计分依据");
       if (a.outcome === "rejected") { check(a.selectedIndex === null, "拒识结果"); terminal = true; }
       else {
         check(Number.isInteger(a.selectedIndex) && a.selectedIndex! >= 0 && a.selectedIndex! < count, "选择结果");

@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'">
+    <style>
+      html, body, #light { margin: 0; width: 100%; height: 100%; overflow: hidden; }
+      body { background: black; }
+      #light { background: white; opacity: .51372549; will-change: opacity; }
+      #cross { position: absolute; left: 50%; top: 50%; width: clamp(12px,10vw,18px); aspect-ratio: 1; transform: translate(-50%,-50%); }
+      #cross::before, #cross::after { content: ""; position: absolute; background: #151515; }
+      #cross::before { top: 50%; width: 100%; height: 1.5px; transform: translateY(-50%); }
+      #cross::after { left: 50%; height: 100%; width: 1.5px; transform: translateX(-50%); }
+    </style>
+  </head>
+  <body><div id="light"></div><div id="cross"></div><script type="module" src="/src/game/windway/targetSurface.ts"></script></body>
+</html>

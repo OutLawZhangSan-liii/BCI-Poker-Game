@@ -87,7 +87,7 @@ Electron 生命周期冒烟测试已验证窗口、preload、sidecar readiness �
 
 ## 纸飞机刺激标签
 
-纸飞机使用 `stimulus_trigger_onset`，与扑克牌共用 UDP 发标和 7110 回标检测。每次起飞或继续飞行的首帧发一次 `01 00`，记录在会话的 `markers.jsonl` 中，类型为 `paper_plane_stimulus_start`。记录包括首帧时刻、全局采样序号和是否为继续飞行。回标失败见 `events.jsonl` 的 `stimulus_trigger_failed`。
+公路驾驶沿用纸飞机的 `stimulus_trigger_onset`，与扑克牌共用 UDP 发标和 7110 回标检测。当前标签带有 `sceneVersion: road-independent-stimulus-v6`、`difficulty`、`laneCount`、`barriersPerRow` 和刺激底色不透明度 `stimulusOpacity`（当前为 1）。前一版浏览器内合成的驾驶场景为 `road-sketch-fluid-v5`，旧固定比例手绘画面为 `road-sketch-v4`，旧难度分级画面为 `road-lane-difficulty-v3`，旧五车道版本为 `road-five-lanes-v2`，旧拱门版本为 `road-v1`。每次出发或继续驾驶的首帧发一次 `01 00`，记录在会话的 `markers.jsonl` 中，类型为 `paper_plane_stimulus_start`。记录包括首帧时刻、全局采样序号和是否为继续驾驶。动态窗记录带有 `windowMode: dynamic` 和 `analysisWindowSecondsList: [1, 2]`；每次 `live_window` 返回的有效结果用 `windowSeconds` 标明该次输出的窗长。回标失败见 `events.jsonl` 的 `stimulus_trigger_failed`。
 
 ## 阶段 6：Renderer 数据链路
 
@@ -270,7 +270,7 @@ python -m device_gateway.capture --seconds 3 --request-eeg-property
 ## 阶段 18：离线 marker 回放校验
 
 - 新增 `python -m device_gateway.validate_session --session <session-dir>`，在不连接采集设备的情况下检查 `stimulus_start`/`stimulus_end` 配对、样本索引顺序、目标位置、频率唯一性及教学布局版本。
-- 历史教学及操作训练 marker 记录 `teaching-geometry-v3`、隐藏中央参考牌和横向单排。放大的原理演示使用 `teaching-geometry-v5` / `teaching-fill`，两/三/四目标均为单排；同时保存实际画布、牌面、外围和标签几何。历史 `teaching-geometry-v4` 的四目标2×2记录仍支持回放。回放校验检查版本与目标数、模式匹配；校验失败时直接返回错误。
+- 操作训练的 marker 继续使用 `teaching-geometry-v3`，隐藏中央参考牌并横向单排。新试次同时记录 `teaching-custom-card-phase-v3`、实际闪烁牌面的几何和对应初相，历史外围闪烁试次仍按原记录回放。放大的原理演示使用 `teaching-geometry-v5` / `teaching-fill`，两/三/四目标均为单排；同时保存实际画布、牌面、外围和标签几何。历史 `teaching-geometry-v4` 的四目标2×2记录仍支持回放。回放校验检查版本与目标数、模式匹配；校验失败时直接返回错误。
 - 该校验只验证会话可复现性，不代表 EEG 分类准确率或真人实验通过。
 
 ## 当前验证边界

@@ -1,0 +1,44 @@
+diff --git a/renderer/src/components/GameTableHud.tsx b/renderer/src/components/GameTableHud.tsx
+--- a/renderer/src/components/GameTableHud.tsx
++++ b/renderer/src/components/GameTableHud.tsx
+@@ -3,7 +3,7 @@
+ import type { ReactNode } from "react";
+ 
+ interface Props {
+-  mode: GameMode; round: number; length: number; score: number; streak: number;
++  mode: GameMode; round: number; length: number; score: number; streak: number; maxStreak: number;
+   status: string; countdown: number; feedback: string | null; selectedLabel: string | null;
+   correct: number; incorrect: number; rejected: number; finished: boolean; restSeconds: number;
+   onExit: () => void; onReplay: () => void; onNextMode: () => void;
+@@ -50,6 +50,7 @@
+       <div className="game-results-grid">
+         <div><span>得分</span><strong>{props.score}</strong></div><div><span>正确</span><strong>{props.correct}</strong></div>
+         <div><span>错误</span><strong>{props.incorrect}</strong></div><div><span>拒识</span><strong>{props.rejected}</strong></div>
++        <div><span>最长连胜</span><strong>{props.maxStreak}</strong></div>
+       </div>
+       <p>已完成{mode.name}模式{mode.next ? `，可以尝试${GAME_PRESENTATION[mode.next].name}。` : "。"}</p>
+       {props.restSeconds > 0 && <small role="status">休息 {props.restSeconds} 秒后可开始新的一局</small>}
+diff --git a/renderer/src/main.tsx b/renderer/src/main.tsx
+--- a/renderer/src/main.tsx
++++ b/renderer/src/main.tsx
+@@ -1284,7 +1284,7 @@
+             onTimingDisruption={onGameTimingDisruption} onTimingFault={() => cancelGameTrialForDisplay("刺激严重或持续丢帧，本轮已取消")}
+             onResizeWhileActive={() => cancelGameTrialForDisplay()}
+             onTargetClick={undefined} />
+-          {(gameRunning || gameFinished) && <GameTableHud bottomPrompt={gameTargetSize === "game-open-v3" || gameTargetSize === "game-open-v4"} mode={gameMode} round={gameRoundNumber} length={gameLength} score={gameScore} streak={gameStreak}
++          {(gameRunning || gameFinished) && <GameTableHud bottomPrompt={gameTargetSize === "game-open-v3" || gameTargetSize === "game-open-v4"} mode={gameMode} round={gameRoundNumber} length={gameLength} score={gameScore} streak={gameStreak} maxStreak={gameMaxStreak}
+             participant={challengeRecord?.name}
+             challengeResults={challengeRecord && gameFinished ? <ChallengeResults record={challengeRecord} mode={gameMode} records={challengeRecords} restSeconds={restSeconds}
+               onContinue={continueChallenge} onRankings={() => changeGamePage("rankings")} onAgain={() => changeGamePage("challenge")} onHome={() => changeGamePage("free")} /> : undefined}
+diff --git a/renderer/src/theme/presentation.fixture.tsx b/renderer/src/theme/presentation.fixture.tsx
+--- a/renderer/src/theme/presentation.fixture.tsx
++++ b/renderer/src/theme/presentation.fixture.tsx
+@@ -40,7 +40,7 @@
+         onFrameStats={stats => { state.current.stats = stats; }} onTimingStats={stats => { state.current.stats = stats; }}
+         onResizeWhileActive={() => { state.current.resizeFaults++; }}
+         onTimingFault={() => { state.current.faults++; }} onTimingDisruption={() => {}} />
+-      <GameTableHud bottomPrompt={configuration.targetSize === "game-open-v3" || configuration.targetSize === "game-open-v4"} mode={configuration.mode} round={configuration.round} length={configuration.length} participant="模拟测试同学" score={configuration.score ?? 300} streak={configuration.streak ?? 3}
++      <GameTableHud bottomPrompt={configuration.targetSize === "game-open-v3" || configuration.targetSize === "game-open-v4"} mode={configuration.mode} round={configuration.round} length={configuration.length} participant="模拟测试同学" score={configuration.score ?? 300} streak={configuration.streak ?? 3} maxStreak={configuration.streak ?? 3}
+         status={configuration.status ?? (configuration.active ? "刺激中 · 请注视所选牌" : "观察参考牌 · 找到目标")} countdown={configuration.countdown} feedback={configuration.feedback === "rejected" ? "本轮未确定 / 拒识，进入下一轮" : configuration.feedback === "correct" ? "EEG 选择：Q♥ · 正确，+100" : configuration.feedback === "incorrect" ? "EEG 选择：7♣ · 选择错误，正确答案是 Q♥" : null} selectedLabel={configuration.feedback === "correct" ? template.targets[1].label : configuration.feedback === "incorrect" ? template.targets[0].label : null}
+         correct={configuration.round} incorrect={0} rejected={0} finished={false} restSeconds={0}
+         onExit={() => {}} onReplay={() => {}} onNextMode={() => {}} />

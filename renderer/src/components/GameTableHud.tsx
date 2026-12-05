@@ -39,14 +39,14 @@ export function GameTableHud(props: Props) {
         </div>
       </div>
     </div>
-    {!props.finished && <div className={`game-focus-stage${props.countdown > 0 ? " is-countdown" : ""}${props.feedback ? " is-feedback" : ""}`} role="status" aria-hidden={Boolean(props.feedback)}>
+    {!props.finished && <div className={`game-focus-stage${props.bottomPrompt ? " game-play-prompt" : ""}${props.countdown > 0 ? " is-countdown" : ""}${props.feedback ? " is-feedback" : ""}`} role="status" aria-hidden={Boolean(props.feedback)}>
       {props.countdown > 0 ? <div className="game-countdown" aria-label={`${props.countdown} 秒后开始，准备注视`}>
         <strong>{props.countdown}</strong><span>准备注视</span>
       </div> : props.status}
     </div>}
     {props.finished && props.challengeResults}
     {props.finished && !props.challengeResults && <section className="game-table-results" aria-labelledby="game-results-title">
-      <span className="eyebrow">{mode.name}</span><h2 id="game-results-title">本局完成</h2>
+      <span className="eyebrow">{mode.name}</span><h2 id="game-results-title">本局结束</h2>
       <div className="game-results-grid">
         <div><span>得分</span><strong>{props.score}</strong></div><div><span>正确</span><strong>{props.correct}</strong></div>
         <div><span>错误</span><strong>{props.incorrect}</strong></div><div><span>拒识</span><strong>{props.rejected}</strong></div>

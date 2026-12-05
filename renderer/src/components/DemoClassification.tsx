@@ -1,8 +1,8 @@
 import { ANALYSIS_LEADS } from "../bci/signal/leads";
 import { useLayoutEffect, useRef } from "react";
 import type { RealTrialAnalysis } from "../bci/signal/types";
-// Fixed display scale for unbounded FBCCA scores; independent of other candidates.
-const SCORE_DISPLAY_SCALE = 3;
+// Maximum of the two weighted squared canonical correlations.
+const SCORE_DISPLAY_SCALE = 1 + 2 ** -1.25;
 
 export function DemoClassification({ analysis, labels }: { analysis: RealTrialAnalysis | null; labels: string[] }) {
   const matches = analysis?.matches ?? [];
@@ -54,7 +54,7 @@ export function DemoClassification({ analysis, labels }: { analysis: RealTrialAn
     <h4 title={`FBCCA · ${ANALYSIS_LEADS.join(" / ")}；条形表示匹配强度，不是正确概率。`}>目标匹配</h4>
     <div className="demo-cca-list" ref={listRef}>{ranked.map((match, rank) => {
       const displayScore = Number.isFinite(match.score) ? Math.max(0, match.score) : 0;
-      const displayStrength = displayScore / (displayScore + SCORE_DISPLAY_SCALE);
+      const displayStrength = Math.min(1, displayScore / SCORE_DISPLAY_SCALE);
       const best = rank === 0 && bestScore > 0;
       return <div className={`demo-cca-row${best ? " is-best" : ""}`} key={match.frequencyHz}>
         <span className="demo-cca-frequency"><span className="demo-cca-rank" aria-label={`第 ${rank + 1} 名`}>{rank + 1}</span>{match.frequencyHz} Hz</span>

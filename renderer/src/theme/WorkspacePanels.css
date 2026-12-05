@@ -6,7 +6,7 @@
   --workspace-shadow: 0 4px 14px rgba(23, 53, 107, .065);
 }
 html[data-presentation] .shell :is(
-  .lab-device-toolbar, .lab-device-main > .card,
+  .lab-device-main > .card,
   .lab-log-summary, .lab-experiment-workspace, .stimulus-timing-diagnostics
 ) {
   border: 1px solid var(--workspace-edge);
@@ -97,16 +97,7 @@ html[data-presentation] .shell--teaching-course :is(.teaching-course-nav__deskto
   html[data-presentation] .shell--teaching-course .teaching-workspace-nav .teaching-segmented { width: min(385px, 100%); }
 }
 
-.lab-device-toolbar__status h2 { margin: 0; font-size: 20px; line-height: 1.25; }
 html[data-presentation] .shell--lab .lab-device-workspace { padding: 0 2px 5px; }
-html[data-presentation] .shell--lab .lab-device-toolbar {
-  flex-direction: row;
-  align-items: center;
-  flex-wrap: wrap;
-  padding: 10px 14px;
-  margin: 0 0 12px;
-}
-.shell--lab .lab-device-toolbar__actions { width: auto; }
 html[data-presentation] .shell--lab .lab-device-main { gap: 12px; }
 html[data-presentation] .shell--lab .lab-device-main > .card { padding: 9px 10px; }
 .shell--lab .lab-device-main > .card > h2 { margin: 0 0 4px; padding: 7px 10px; font-size: 17px; }
@@ -242,7 +233,7 @@ html[data-presentation] .shell--teaching-course .teaching-quiz .quiz-wrong { col
   .shell--teaching-course .lesson-reference-dialog__text p { font-size: inherit; }
   .shell--teaching-course .lesson-reference-dialog h3 { font-size: 1.45em; }
   .shell--teaching-course .harmonic-preview > div { grid-template-columns: 6em 5em minmax(0,1fr); }
-  .shell--teaching :is(.teaching-analysis-toolbar__actions button, .training-control-bar button, .teaching-settings label, .teaching-settings select, .teaching-settings input, .real-eeg-controls select, .real-eeg-controls button, .teaching-segmented--modes button, .demo-channel-select select, .teaching-settings-details > summary) { font-size: var(--control-type); }
+  .shell--teaching :is(.teaching-analysis-toolbar__actions button, .training-control-bar button, .real-eeg-controls select, .real-eeg-controls button, .teaching-segmented--modes button, .demo-channel-select select, .teaching-settings-details > summary) { font-size: var(--control-type); }
   .shell--teaching :is(.sim-analysis-chart-heading h4, .demo-cca h4) { font-size: var(--reading-size); }
   .shell--teaching :is(.analysis-inline-details, .analysis-inline-details > button, .analysis-inline-details__body :is(span,small), .sim-analysis-hint, .spectrum-frequency-legend, .chart-explanation, .real-eeg-controls label, .real-eeg-controls label span) { font-size: var(--note-type); }
 }

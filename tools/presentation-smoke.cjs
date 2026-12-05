@@ -142,7 +142,7 @@ if (!process.versions.electron) {
         await evaluate(`(() => { const tabs = [...document.querySelectorAll('.teaching-segmented button[aria-current=page]')]; for(const t of tabs){ const s=getComputedStyle(t); if(s.color==='rgb(32, 33, 38)' && getComputedStyle(t.parentElement.querySelector('.teaching-segmented__indicator') ?? t).backgroundColor==='rgb(32, 33, 38)') throw new Error('Dark text on active teaching tab'); } })()`);
         await evaluate("document.querySelector('.device-controls__trigger').click(); document.querySelector('.device-controls__footer button').click()"); await until("!!document.querySelector('.lab-device-workspace')", "device opens"); await layout(`device-${width}`);
         await evaluate("document.querySelector('.lab-log-summary').open = true"); await capture(`device-details-${width}`);
-        await until("!document.querySelector('.lab-workspace-nav, .lab-experiment-workspace, .lab-timing-workspace') && document.querySelector('.lab-device-toolbar h2')?.textContent === '设备与诊断'", `single diagnostic workspace at ${width}`);
+        await until("!document.querySelector('.lab-workspace-nav, .lab-experiment-workspace, .lab-timing-workspace') && document.querySelector('.lab-device-workspace[aria-label=设备与诊断]')?.firstElementChild?.classList.contains('lab-device-main') && document.querySelector('.lab-log-summary button')?.textContent === '会话目录'", `diagnostic cards follow the header directly at ${width}`);
         await click("游戏牌桌");
       }
       }

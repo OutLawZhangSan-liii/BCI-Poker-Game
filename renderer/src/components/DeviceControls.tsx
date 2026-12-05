@@ -11,7 +11,6 @@ interface DeviceControlsProps {
   connected: boolean;
   acquiring: boolean;
   locked: boolean;
-  modelSaving: boolean;
   pending: DeviceAction | null;
   error: string | null;
   onStartGateway: () => void;
@@ -30,7 +29,7 @@ const gatewayLabels: Record<GatewayStatus, string> = {
 };
 
 export function DeviceControls({
-  id, workspace, gatewayStatus, connected, acquiring, locked, modelSaving, pending, error,
+  id, workspace, gatewayStatus, connected, acquiring, locked, pending, error,
   onStartGateway, onConnect, onStart, onStop, onDiagnostics,
 }: DeviceControlsProps) {
   const panel = useRef<HTMLDivElement>(null);
@@ -70,7 +69,7 @@ export function DeviceControls({
         <div className="device-controls__step" data-tone={acquisitionTone}>
           <StatusBadge label="采集" value={acquisitionValue} tone={acquisitionTone} />
           <button type="button" onClick={acquiring ? onStop : onStart}
-            disabled={actionBlocked || !connected || (acquiring && modelSaving)}>
+            disabled={actionBlocked || !connected}>
             {acquiring ? "停止采集" : "开始采集"}
           </button>
         </div>

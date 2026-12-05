@@ -16,8 +16,11 @@ def response(attribute_id: int, value_count: int, payload: bytes) -> bytes:
 
 
 class MockAcquisitionServer:
-    def __init__(self, stream_on_start: bool = False) -> None:
+    def __init__(self, stream_on_start: bool = False, leads=("C3", "C4")) -> None:
         self.commands = []
+        self.leads = leads
+        value_count = 8 * len(leads)
+        self.eeg_frame = response(5, value_count, struct.pack(f"<{value_count}f", *range(value_count)))
         self.stream_on_start = stream_on_start
         self._ready = threading.Event()
         self._server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -45,23 +48,19 @@ class MockAcquisitionServer:
                 if command[:2] == b"\xA5\x01":
                     property_id = command[2]
                     if property_id == 5:
-                        eeg_values = [float(value) for value in range(16)]
-                        eeg_payload = struct.pack("<16f", *eeg_values)
-                        frame = response(5, 16, eeg_payload)
+                        frame = self.eeg_frame
                     elif property_id == 4:
-                        payload = b"C3\0\0\0\0\0\0C4\0\0\0\0\0\0"
-                        frame = response(4, 2, payload)
+                        payload = b"".join(name.encode("ascii").ljust(8, b"\0") for name in self.leads)
+                        frame = response(4, len(self.leads), payload)
                     else:
-                        values = {0: 0, 1: 250, 2: 8, 3: 2}
+                        values = {0: 0, 1: 250, 2: 8, 3: len(self.leads)}
                         frame = response(property_id, 1, struct.pack("<I", values[property_id]))
                     # Deliberately split every response to exercise stream reassembly.
                     connection.sendall(frame[:3])
                     connection.sendall(frame[3:])
                 elif command == bytes.fromhex("A5 10 01 5A") and self.stream_on_start:
-                    eeg_values = [float(value) for value in range(16)]
-                    eeg_payload = struct.pack("<16f", *eeg_values)
-                    connection.sendall(response(5, 16, eeg_payload))
-                    connection.sendall(response(5, 16, eeg_payload))
+                    connection.sendall(self.eeg_frame)
+                    connection.sendall(self.eeg_frame)
         self._server.close()
 
     def join(self) -> None:

@@ -9,7 +9,7 @@ import { ChallengeStore } from "../../../dist-desktop/main/challengeStore.js";
 import { ChallengeSession } from "./challengeSession.ts";
 import { generateGameRound, scoreChoice } from "./engine.ts";
 
-const config = { ruleVersion: CHALLENGE_RULE_VERSION, classifier: "test-classifier", stimulus: "test-stimulus" };
+const config = { ruleVersion: "two-stage-trig-v2", classifier: "test-classifier", stimulus: "test-stimulus" };
 const empty = () => createChallenge(randomUUID(), "001234", "模拟同学", config);
 function pending(record, ordinal, outcome = "correct", elapsed = 2000) {
   const next = structuredClone(record), mode = challengeModes(record.configuration.ruleVersion)[Math.floor(ordinal / 10)];
@@ -33,6 +33,22 @@ test("identity keeps leading zeros and validates required fields", () => {
   assert.equal(empty().studentId, "001234");
   assert.throws(() => createChallenge(randomUUID(), "  ", "同学", config));
   assert.throws(() => createChallenge(randomUUID(), "123", "", config));
+});
+
+test("current games score the accepted EEG endpoint regardless of storage and feedback latency", () => {
+  const r = empty();
+  r.configuration = { ...r.configuration, ruleVersion: CHALLENGE_RULE_VERSION };
+  for (const [endMs, expected] of [[1450,150],[1700,145],[1950,139],[2200,133]]) {
+    for (const elapsed of [2600,4100]) {
+      const p = pending(r, 0, "correct", elapsed);
+      assert.throws(() => finishAttempt(p.next, p.id, p.result), /计分窗/);
+      const saved = finishAttempt(p.next,p.id,{...p.result,windowEndMs:endMs});
+      assert.equal(saved.rounds[0].attempts[0].elapsedMs,elapsed);
+      assert.equal(challengeMetrics(saved).correctMeanMs,endMs);
+      assert.equal(challengeMetrics(saved).score,expected);
+      assert.equal(scoreChoice("simple",0,0,0,0,endMs).gained,expected);
+    }
+  }
 });
 test("twenty rounds include refusals without retries, and streak resets at mode boundaries", () => {
   const r = full(Array.from({ length: 20 }, (_, i) => i === 4 ? "rejected" : i === 15 ? "incorrect" : "correct"), 2200);

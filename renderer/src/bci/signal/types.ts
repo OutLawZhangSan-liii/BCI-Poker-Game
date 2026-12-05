@@ -43,8 +43,6 @@ export interface BciDecision {
   channelQuality?: { lead: string; meanUv: number; rmsAcUv: number; peakToPeakUv: number }[];
 }
 
-export interface CalibrationProgress { counts: number[]; requiredPerTarget: number; }
-
 export type PsdDisplayChannel = "P3" | "P4" | "Oz" | "Pz" | "mean";
 
 export interface RealTrialAnalysis {
@@ -60,9 +58,6 @@ export type WorkerInput =
   | { type: "configure"; config: SignalConfig }
   | { type: "start_trial"; sessionId: string; trialId: string }
   | { type: "set_trial_marker"; sessionId: string; trialId: string; firstSampleIndex: string }
-  | { type: "add_calibration_trial"; labelIndex: number }
-  | { type: "train_etraca"; requiredPerTarget: number }
-  | { type: "clear_calibration" }
   | { type: "eeg"; buffer: ArrayBuffer }
   | { type: "invalidate_stimulus_window"; sessionId: string; trialId: string; revision: number }
   | { type: "stop_trial" }
@@ -75,6 +70,4 @@ export type WorkerOutput =
   | { type: "ready" }
   | { type: "stats"; bufferedSamples: number; processedWindows: number; invalidChunks: number; sequenceDiscontinuities: number }
   | { type: "decision"; decision: BciDecision }
-  | { type: "calibration_progress"; progress: CalibrationProgress }
-  | { type: "etraca_model"; model: import("./etraca").EtrcaModel }
   | { type: "error"; message: string };

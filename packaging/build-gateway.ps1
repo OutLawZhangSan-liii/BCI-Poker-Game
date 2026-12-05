@@ -12,8 +12,11 @@ if (-not (Test-Path -LiteralPath $buildPython)) {
 if ($LASTEXITCODE -ne 0) { throw "Could not install gateway packaging dependencies" }
 & $buildPython -m PyInstaller --noconfirm --onedir --console --noupx `
     --name device_gateway --paths $projectDirectory `
+    --hidden-import scipy._external.array_api_compat.numpy.fft `
     --distpath (Join-Path $projectDirectory "build\gateway") `
     --workpath (Join-Path $projectDirectory "build\pyinstaller") `
     --specpath (Join-Path $projectDirectory "build") `
     (Join-Path $PSScriptRoot "gateway_entry.py")
 if ($LASTEXITCODE -ne 0) { throw "Gateway executable build failed" }
+& $buildPython (Join-Path $PSScriptRoot "verify-gateway.py") (Join-Path $projectDirectory "build\gateway\device_gateway\device_gateway.exe")
+if ($LASTEXITCODE -ne 0) { throw "Bundled gateway startup check failed" }

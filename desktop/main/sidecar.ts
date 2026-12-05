@@ -121,7 +121,7 @@ export class GatewaySidecar extends EventEmitter {
       this.emit("stderr", "gateway readiness timed out");
       child.kill();
       this.setStatus("faulted");
-    }, this.options.startupTimeoutMs ?? 10_000);
+    }, this.options.startupTimeoutMs ?? 30_000);
     await readiness;
   }
 

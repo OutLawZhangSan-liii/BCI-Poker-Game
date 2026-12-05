@@ -32,7 +32,10 @@ def verify(executable):
         try:
             output = queue.Queue()
             threading.Thread(target=lambda: output.put(process.stdout.readline()), daemon=True).start()
-            ready = json.loads(output.get(timeout=10))
+            line = output.get(timeout=30)
+            if not line:
+                raise RuntimeError("Bundled gateway exited before ready: " + process.stderr.read())
+            ready = json.loads(line)
             assert ready["type"] == "gateway_ready", ready
             startup_ms = round((time.monotonic() - started) * 1000)
             url = urlparse(ready["url"])

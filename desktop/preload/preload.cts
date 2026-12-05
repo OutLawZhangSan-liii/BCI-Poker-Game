@@ -1,10 +1,15 @@
 import { contextBridge, ipcRenderer } from "electron";
 import type { ChallengeRecord } from "../main/challengeModel.js";
 
+type DOMRectLike = { x: number; y: number; width: number; height: number };
 type GatewayStatus = "starting" | "ready" | "faulted" | "stopping" | "stopped";
 interface GatewayConnection { url: string; token: string; protocolVersion: number; }
 interface BrainGameDesktopApi {
   readonly challengeSmokeEnabled: boolean;
+  startDrivingStimuli(id: string, bounds: DOMRectLike[], frequencies: number[], levels: number[]): Promise<{ epoch: number; firstFrame: number }>;
+  moveDrivingStimuli(id: string, bounds: DOMRectLike[]): void;
+  stopDrivingStimuli(id: string): void;
+  onDrivingStimulusError(listener: (id: string, reason: string) => void): () => void;
   setWindowAppearance(appearance: { color: string; symbolColor: string }): Promise<void>;
   getGatewayStatus(): Promise<GatewayStatus>;
   getGatewayConnection(): Promise<GatewayConnection | null>;
@@ -32,6 +37,14 @@ const IPC = {
 
 const api: BrainGameDesktopApi = {
   challengeSmokeEnabled: process.argv.includes("--challenge-smoke"),
+  startDrivingStimuli: (id, bounds, hz, levels) => ipcRenderer.invoke("driving-stimuli:start", id, bounds, hz, levels),
+  moveDrivingStimuli: (id, bounds) => ipcRenderer.send("driving-stimuli:bounds", id, bounds),
+  stopDrivingStimuli: id => ipcRenderer.send("driving-stimuli:stop", id),
+  onDrivingStimulusError: listener => {
+    const wrapped = (_event: Electron.IpcRendererEvent, id: string, reason: string) => listener(id, reason);
+    ipcRenderer.on("driving-stimuli:error", wrapped);
+    return () => ipcRenderer.removeListener("driving-stimuli:error", wrapped);
+  },
   setWindowAppearance: (appearance) => ipcRenderer.invoke(IPC.windowAppearance, appearance),
   getGatewayStatus: () => ipcRenderer.invoke(IPC.getStatus),
   getGatewayConnection: () => ipcRenderer.invoke(IPC.getConnection),

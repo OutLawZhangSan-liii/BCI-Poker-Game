@@ -82,7 +82,7 @@ export async function runChallengeSmoke(window: BrowserWindow, directory: string
     const completed = records.find(r => r.status === "completed");
     if (!completed || completed.studentId !== "000123" || completed.rounds.length !== 20 || completed.rounds.some((r: any) => r.attempts.filter((a: any) => ["correct", "incorrect", "rejected"].includes(a.outcome)).length !== 1)) throw new Error("完整记录或拒识不重试验收失败");
     const savedClassifier = JSON.parse(completed.configuration.classifier);
-    if (savedClassifier.protocol !== "paired-trig-6-32-v1" || savedClassifier.decoder !== "FBCCA") {
+    if (savedClassifier.protocol !== "card-trig-multiwindow-v3" || savedClassifier.decoder !== "FBCCA") {
       throw new Error("挑战未记录 Butterworth 提前预热与取窗配置");
     }
     checks.push("挑战固定并保存Butterworth试用配置");
@@ -108,7 +108,7 @@ export async function runChallengeSmoke(window: BrowserWindow, directory: string
     await click("返回"); await click("取消"); await click("开始游戏");
     await until("!!document.querySelector('.game-rules-modal')", "自由游戏规则入口");
     await evaluate("[...document.querySelectorAll('.game-rules-modal button')].find(b => b.textContent === '开始本局').click()");
-    await until("document.querySelector('#game-results-title')?.textContent === '本局完成'", "自由游戏拒识仍完成10轮");
+    await until("document.querySelector('#game-results-title')?.textContent === '本局结束'", "自由游戏拒识仍完成10轮");
     await until("window.brainGameDesktop.listChallenges().then(x => x.records.length === 1)", "自由游戏不写入排名记录");
     await click("返回设置");
     await until("!!document.querySelector('.game-console__primary')", "自由游戏返回牌桌");

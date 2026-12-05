@@ -13,6 +13,10 @@ export default defineConfig({
   build: {
     outDir: "../dist-renderer",
     emptyOutDir: true,
+    rollupOptions: { input: {
+      app: fileURLToPath(new URL("./renderer/index.html", import.meta.url)),
+      drivingTarget: fileURLToPath(new URL("./renderer/driving-target.html", import.meta.url)),
+    } },
   },
   server: {
     host: "127.0.0.1",

@@ -1,7 +1,6 @@
-import { PairedTraining, PAIRED_PROTOCOL, modelKey, type Decoder, type Level } from "./bci/PairedTraining";
 import { WindwayGame, type FlightTriggerMarker } from "./game/windway/WindwayGame";
 import type { FlightTriggerReply } from "./game/windway/triggerAlignment";
-import { gameClassifierPolicy, type GameClassifierProfile } from "./bci/signal/gameClassifier";
+import { LIVE_PROTOCOL, watchLiveWindows, principleAnalysis } from "./bci/signal/liveTrial";
 import { applyPresentation, titleBarAppearance, PRESENTATION_VERSION, CARD_SET_VERSION, GAME_SIZE_PROFILE, challengeTargetSize, challengeAppearance, challengePresentation, challengeRasterQuality, challengeCardSet, canResumePresentation } from "./theme/presentation";
 import { CURRENT_RASTER_QUALITY } from "./bci/stimulus/renderBudget";
 import { ANALYSIS_LEADS, missingAnalysisLeads } from "./bci/signal/leads";
@@ -27,27 +26,27 @@ import { TeachingCourseNav } from "./components/TeachingCourseNav";
 import { TeachingLesson } from "./components/TeachingLesson";
 import { useWorkspaceEntrance } from "./components/useWorkspaceEntrance";
 import { TeachingWorkspaceNav, type TeachingWorkspace } from "./components/TeachingWorkspaceNav";
+import { TeachingChoices } from "./components/TeachingChoices";
 import { RealPrincipleAnalysis } from "./components/RealPrincipleAnalysis";
 import { RealEegAnalysisPanel } from "./components/RealEegAnalysisPanel";
 import { courseById, teachingCourses, type TeachingCourse } from "./teaching/courses";
 import type { RealEegTap } from "./teaching/realEegAnalysis";
-import { isCurrentTeachingDecision } from "./teaching/decisionGuard";
+
 import { SIMPLE_STIMULUS_FREQUENCY, SIMPLE_STIMULUS_GEOMETRY, SIMPLE_TARGETS, type StimulusFrameStats, type StimulusTarget } from "./bci/stimulus/types";
 import { measureDisplayRefreshRate } from "./bci/stimulus/refreshRate";
 import type { ResponsiveStimulusGeometrySnapshot } from "./bci/stimulus/geometry";
 import { assertGameEngine, cardLabel, generateGameRound, scoreChoice, type GameMode, type GameRound } from "./game/engine";
-import { GAME_STIMULUS_MS, GAME_ANALYSIS_GRACE_MS, gameDecisionChoice, gameEegReadiness, type GameEegTrial } from "./game/eegSelection";
+import { GAME_STIMULUS_MS, GAME_ANALYSIS_GRACE_MS, gameEegReadiness, type GameEegTrial } from "./game/eegSelection";
 import { gameStimulusTemplateForMode } from "./game/stimulusTemplate";
 import { GAME_PRESENTATION, GAME_COUNTDOWN_SECONDS, GAME_FEEDBACK_MS } from "./game/presentation";
 import { STIMULUS_TIMING_VERSION } from "./bci/stimulus/phase";
-import type { WorkerInput, WorkerOutput, BciDecision, RealTrialAnalysis } from "./bci/signal/types";
-import { fbccaDecisionPolicy, FBCCA_POLICY_VERSION } from "./bci/signal/decisionPolicy";
-import { FBCCA_FILTER_WARMUP_SAMPLES } from "./bci/signal/fbcca";
-import { CARD_FACE_BRIGHTNESS_VERSION } from "./bci/stimulus/modulation";
+import type { BciDecision, RealTrialAnalysis } from "./bci/signal/types";
+import { CARD_FACE_BRIGHTNESS_VERSION, CARD_FACE_STIMULUS, CARD_INITIAL_PHASE_RAD } from "./bci/stimulus/modulation";
 import "./styles.css";
 import "./components/GameTable.css";
 import "./theme/CrayonTheme.css";
 import "./theme/WorkspacePanels.css";
+import "./components/TeachingSelectors.css";
 
 interface DeviceProperties { acquisition_status: number; sample_rate_hz: number; samples_per_packet: number; channel_count: number; lead_names: string[]; }
 interface LinkStats { chunks: number; samplesPerChannel: number; sequenceDiscontinuities: number; reportedGaps: number; chunksPerSecond: number; }
@@ -61,19 +60,26 @@ const gameStageLabels: Record<TrialStage, string> = {
   fixation: "请注视目标",
   preview: "请准备选择",
   countdown: "准备注视",
-  stimulus: "刺激中 · 请注视所选牌",
+  stimulus: "请注视所选牌",
   analyzing: "正在识别",
   feedback: "本轮完成",
   rest: "轮间休息",
 };
 const wait = (milliseconds: number) => new Promise<void>((resolve) => window.setTimeout(resolve, milliseconds));
-const ONLINE_WINDOW_SECONDS = 2.5;
+
+const TEACHING_TARGET_COUNTS = [2, 3, 4].map(count => ({ value: count, label: `${count} 个` }));
+const SIDE_STIMULI = [
+  { value: "LEFT_ONLY", label: "左牌单闪" },
+  { value: "RIGHT_ONLY", label: "右牌单闪" },
+] as const;
+const CARD_DECODER = "FBCCA";
+const PAIRED_PROTOCOL = "card-trig-multiwindow-v3";
 // Only the unpackaged, explicitly isolated Electron acceptance runner can enable this.
 const challengeSimulation = window.brainGameDesktop.challengeSmokeEnabled === true;
 
 const pageTitles: Record<AppView, string> = {
   game: "脑控牌桌",
-  windway: "纸飞机穿风廊",
+  windway: "公路驾驶",
   lab: "设备与诊断",
   teaching: "教学中心",
 };
@@ -85,14 +91,14 @@ const teachingPositionsByCount: Record<number, readonly { x: number; y: number }
   4: [{ x: 0.13, y: 0.5 }, { x: 0.376, y: 0.5 }, { x: 0.624, y: 0.5 }, { x: 0.87, y: 0.5 }],
 };
 const teachingLabels = ["A♠", "K♥", "Q♣", "J♦"];
-const buildTeachingTargets = (frequencies: number[], count: number, fillLayout = false): StimulusTarget[] => {
+const buildTeachingTargets = (frequencies: number[], count: number, principle: boolean): StimulusTarget[] => {
   const targetCount = Math.max(2, Math.min(4, count));
-  const positions = fillLayout ? Array.from({ length: targetCount }, (_, index) =>
+  const positions = principle ? Array.from({ length: targetCount }, (_, index) =>
     ({ x: (index + .5) / targetCount, y: .5 })) : teachingPositionsByCount[targetCount];
   return positions.map((position, index) => ({
     id: `teaching_target_${index}`,
     frequencyHz: frequencies[index],
-    phaseRad: index * Math.PI / 2,
+    phaseRad: CARD_INITIAL_PHASE_RAD,
     label: teachingLabels[index],
     ...position,
   }));
@@ -101,13 +107,10 @@ const buildTeachingTargets = (frequencies: number[], count: number, fillLayout =
 applyPresentation(PRESENTATION_VERSION);
 
 function App() {
-  const [trainingOpen,setTrainingOpen]=useState(false);
-  const [decoder,setDecoder]=useState<Decoder>("FBCCA");
-  const [modelRevision,setModelRevision]=useState(0);
   const windwayPackets = useRef<((chunk: EegChunk | null) => void) | null>(null);
   const requestFlightTrigger = useCallback(async (marker: FlightTriggerMarker) => {
     const { data } = await clientRef.current.command<FlightTriggerReply>("stimulus_trigger_onset", {
-      ...marker, markerType: "paper_plane_stimulus_start", source: "paper-plane",
+      ...marker, markerType: "paper_plane_stimulus_start", source: "paper-plane", liveMode: "flight", targetFrequenciesHz: [12, 15],
     });
     return data;
   }, []);
@@ -115,7 +118,7 @@ function App() {
   const clientRef = useRef(new GatewayClient());
   const lastSequence = useRef<bigint | null>(null);
   const rateWindow = useRef<number[]>([]);
-  const workerRef = useRef<Worker | null>(null);
+  const teachingWatch = useRef<(() => void) | null>(null);
   const sessionIdRef = useRef<string | null>(null);
   const dealCompleteResolverRef = useRef<(() => void) | null>(null);
   const stimulusEndReasonRef = useRef("not_started");
@@ -124,8 +127,7 @@ function App() {
   const gameMarkerTrialRef = useRef<GameEegTrial | null>(null);
   const gameStimulusTimerRef = useRef<number | null>(null);
   const gameLastDataAtRef = useRef(0);
-  const gameTimingPendingRef = useRef(false);
-  const gameTimingRevisionRef = useRef(0);
+
   const gameAbortRef = useRef<(message: string) => void>(() => {});
   const gameRunningRef = useRef(false);
   const gameNextTrialRef = useRef<() => void>(() => {});
@@ -140,6 +142,8 @@ function App() {
   const focusReturnTimerRef = useRef<number | null>(null);
   const teachingTrialIdRef = useRef<string | null>(null);
   const teachingActiveRef = useRef(false);
+  const teachingSampleEndRef = useRef(0n);
+  const teachingAnalysisErrorRef = useRef<string | null>(null);
   const teachingEndReasonRef = useRef("teaching_complete");
   const teachingChoiceResolverRef = useRef<((choice: number) => void) | null>(null);
   const teachingModeRef = useRef<TeachingMode>("principle");
@@ -169,7 +173,6 @@ function App() {
   const [trialStage, setTrialStage] = useState<TrialStage>("ready");
   const [trialResult, setTrialResult] = useState("等待开始");
   const [displayRefreshRateHz, setDisplayRefreshRateHz] = useState<number | null>(null);
-  const [modelSaving, setModelSaving] = useState(false);
   const [gameVisualTargets, setGameVisualTargets] = useState(() => gameStimulusTemplateForMode("simple").targets);
   const [referenceLabel, setReferenceLabel] = useState("9♠");
   const [gameMode, setGameMode] = useState<GameMode>("simple");
@@ -206,9 +209,9 @@ function App() {
     record => window.brainGameDesktop.saveChallenge(record),
     record => { setChallengeRecord(record); setChallengeRecords(previous => [record, ...previous.filter(r => r.id !== record.id)]); },
     setChallengeSaveError, record => recoverChallenge(record, "保存中断，重新准备当前轮"));
-  const selectedModel = (count: Level) => localStorage.getItem(modelKey(count))?.trim() || "";
-  const pairedFingerprint = JSON.stringify({protocol:PAIRED_PROTOCOL,decoder,fs:properties?.sample_rate_hz ?? 250, simulation:challengeSimulation,
-    ...(decoder==="eTRCA" ? {models: [selectedModel(2),selectedModel(4)]} : {})});
+  const pairedFingerprint = JSON.stringify({
+    protocol: PAIRED_PROTOCOL, decoder: CARD_DECODER, fs: properties?.sample_rate_hz ?? 250, simulation: challengeSimulation,
+  });
   const challengeConfiguration = useMemo<ChallengeConfiguration>(() => ({
     ruleVersion: CHALLENGE_RULE_VERSION,
     classifier: pairedFingerprint,
@@ -216,7 +219,7 @@ function App() {
       geometry: SIMPLE_STIMULUS_GEOMETRY, templates: CHALLENGE_MODES.map(gameStimulusTemplateForMode),
       baseline: .5, amplitude: .45, depth: 1, appearance: "card-face", observations: CHALLENGE_MODES.map(mode => GAME_PRESENTATION[mode].observationMs),
       countdownSeconds: GAME_COUNTDOWN_SECONDS, roundsPerMode: 10 }),
-  }), [pairedFingerprint,modelRevision]);
+  }), [pairedFingerprint]);
   const canResumeGameChallenge = (record: ChallengeRecord) => {
     return canResumePresentation(record.configuration, challengeConfiguration);
   };
@@ -236,7 +239,7 @@ function App() {
   const [teachingActiveTargetIndex, setTeachingActiveTargetIndex] = useState<number | null>(null);
   const [teachingActive, setTeachingActive] = useState(false);
   const stimulusUiBusyRef = useRef(false);
-  stimulusUiBusyRef.current = teachingActive || trialStage === "stimulus";
+  stimulusUiBusyRef.current = windwayBusy || teachingActive || trialStage === "stimulus";
   const [teachingTrialNumber, setTeachingTrialNumber] = useState(0);
   const [operationFrequencies, setOperationFrequencies] = useState([12, 15, 10, 20]);
   const [operationTargetCount, setOperationTargetCount] = useState(2);
@@ -361,16 +364,13 @@ function App() {
   }, [rulesOpen]);
   useEffect(() => {
     const client = clientRef.current;
-    const worker = new Worker(new URL("./bci/signal/signal.worker.ts", import.meta.url), { type: "module" });
-    workerRef.current = worker;
     let publishedLinkStats = linkStatsRef.current;
     const publishStatsTimer = window.setInterval(() => {
       if (teachingActiveRef.current && teachingLastDataAtRef.current > 0 && performance.now() - teachingLastDataAtRef.current > teachingDataTimeoutRef.current) {
-        if (teachingModeRef.current === "operation") setTrainingStats(previous => ({ ...previous, rejected: previous.rejected + 1 }));
         teachingActiveRef.current = false; setTeachingActive(false); teachingChoiceResolverRef.current = null;
         setTeachingAnalysis(null); setTeachingResult("本轮未能确定选择：EEG 数据中断，请重新开始"); roundTrialResolveRef.current?.("interrupted"); roundTrialResolveRef.current = null;
         if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; }
-        worker.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+        teachingWatch.current?.();
       }
       if (gameEegTrialRef.current && gameLastDataAtRef.current > 0 && performance.now() - gameLastDataAtRef.current > teachingDataTimeoutRef.current) gameAbortRef.current("EEG 数据中断，本轮已取消");
       // Stimulation has priority over visual counters. Accumulate
@@ -380,61 +380,14 @@ function App() {
         publishedLinkStats = linkStatsRef.current; setStats(publishedLinkStats);
       }
     }, 250);
-    worker.onmessage = (event: MessageEvent<WorkerOutput>) => {
-      if (event.data.type === "stimulus_window_invalidated") {
-        if (event.data.sessionId === sessionIdRef.current && event.data.trialId === teachingTrialIdRef.current && event.data.revision === teachingTimingRevisionRef.current) teachingTimingPendingRef.current = false;
-        if (event.data.sessionId === gameEegTrialRef.current?.sessionId && event.data.trialId === gameEegTrialRef.current?.trialId && event.data.revision === gameTimingRevisionRef.current) gameTimingPendingRef.current = false;
-        return;
-      }
-      if (teachingTimingPendingRef.current && (event.data.type === "analysis" || event.data.type === "analysis_progress" || event.data.type === "decision")) return;
-      if (event.data.type === "analysis" && teachingActiveRef.current && event.data.analysis.sessionId === sessionIdRef.current && event.data.analysis.trialId === teachingTrialIdRef.current) setTeachingAnalysis(event.data.analysis);
-
-      else if (event.data.type === "decision") {
-        const decision = event.data.decision;
-        const publishDecision = (teachingActiveRef.current && teachingModeRef.current === "principle") || !stimulusUiBusyRef.current || !decision.rejected;
-        const isTeachingResult = teachingActiveRef.current && isCurrentTeachingDecision(decision, sessionIdRef.current, teachingTrialIdRef.current);
-        if (isTeachingResult && roundRef.current?.state.active && !teachingTimingPendingRef.current) roundDecisionRef.current = decision;
-        if (isTeachingResult && publishDecision) {
-          setTeachingDecision(decision);
-          setTeachingDecisionMeta({ sessionId: decision.sessionId, trialId: decision.trialId });
-        }
-        const { matches: _displayMatches, ...wireDecision } = decision;
-        void client.command("bci_decision", wireDecision).catch((cause) => setError((cause as Error).message));
-        if (!decision.rejected && decision.candidateIndex !== null) {
-          const gameTrial = gameEegTrialRef.current;
-          if (gameTrial && !gameTimingPendingRef.current) {
-            const choice = gameDecisionChoice(decision, gameTrial, performance.now());
-            if (choice !== null) gameChoiceResolverRef.current?.(choice);
-          }
-          if (isTeachingResult) teachingChoiceResolverRef.current?.(decision.candidateIndex);
-        }
-      }
-      else if (event.data.type === "etraca_model") {
-        const sessionId = sessionIdRef.current;
-        if (!sessionId) { setError("训练完成，但当前没有活动采集会话，模型未保存"); }
-        else {
-          setModelSaving(true);
-          void client.command("calibration_model", { sessionId, ...event.data.model })
-            .catch((cause) => setError((cause as Error).message))
-            .finally(() => setModelSaving(false));
-        }
-      }
-      else if (event.data.type === "error") {
-        setError(event.data.message);
-        if (gameEegTrialRef.current) gameAbortRef.current("EEG 分析异常，本轮已取消");
-        if (teachingActiveRef.current) {
-          teachingActiveRef.current = false; setTeachingActive(false); setTeachingAnalysis(null);
-          setTeachingResult("当前数据质量不足，无法分析"); roundTrialResolveRef.current?.("interrupted"); roundTrialResolveRef.current = null; teachingChoiceResolverRef.current = null;
-          if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; }
-          worker.postMessage({ type: "stop_trial" } satisfies WorkerInput);
-        }
-      }
-    };
     const onEeg = (event: Event) => {
       const chunk = (event as CustomEvent<EegChunk>).detail;
       const now = performance.now(); rateWindow.current.push(now);
       if (chunk.sessionId === gameEegTrialRef.current?.sessionId) gameLastDataAtRef.current = now;
-      if (chunk.sessionId === sessionIdRef.current && teachingActiveRef.current) teachingLastDataAtRef.current = now;
+      if (chunk.sessionId === sessionIdRef.current && teachingActiveRef.current) {
+        teachingLastDataAtRef.current = now;
+        teachingSampleEndRef.current = chunk.firstSampleIndex + BigInt(chunk.sampleCountPerChannel);
+      }
       rateWindow.current = rateWindow.current.filter((value) => now - value <= 1_000);
       const discontinuity = lastSequence.current !== null && chunk.gatewaySequence !== lastSequence.current + 1n;
       lastSequence.current = chunk.gatewaySequence;
@@ -448,26 +401,22 @@ function App() {
       windwayPackets.current?.(chunk);
       realEegTapRef.current?.acceptChunk(chunk);
     };
-    const onDisconnected = () => { windwayPackets.current?.(null); if (gameRunningRef.current) gameAbortRef.current("EEG 已断开，请重新连接设备"); acquisitionGenerationRef.current += 1; teachingPreparationGenerationRef.current += 1; if (teachingActiveRef.current || teachingTrialIdRef.current) setTeachingResult("会话中断，请重新开始"); teachingActiveRef.current = false; setTeachingActive(false); worker.postMessage({ type: "stop_trial" } satisfies WorkerInput); if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; } realEegTapRef.current?.invalidate(); sessionIdRef.current = null; setConnected(false); setAcquiring(false); setActiveSessionId(null); setTeachingDecision(null); setTeachingDecisionMeta(null); setTeachingAnalysis(null); teachingTrialIdRef.current = null; teachingChoiceResolverRef.current = null; };
+    const onDisconnected = () => { windwayPackets.current?.(null); if (gameRunningRef.current) gameAbortRef.current("EEG 已断开，请重新连接设备"); acquisitionGenerationRef.current += 1; teachingPreparationGenerationRef.current += 1; if (teachingActiveRef.current || teachingTrialIdRef.current) setTeachingResult("会话中断，请重新开始"); teachingActiveRef.current = false; setTeachingActive(false); teachingWatch.current?.(); if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; } realEegTapRef.current?.invalidate(); sessionIdRef.current = null; setConnected(false); setAcquiring(false); setActiveSessionId(null); setTeachingDecision(null); setTeachingDecisionMeta(null); setTeachingAnalysis(null); teachingTrialIdRef.current = null; teachingChoiceResolverRef.current = null; };
     const onProtocolError = (event: Event) => {
       windwayPackets.current?.(null);
       if (gameRunningRef.current) gameAbortRef.current("EEG 数据无效，本轮已取消");
       realEegTapRef.current?.invalidate(); setTeachingAnalysis(null);
       setTeachingDecision(null); setTeachingDecisionMeta(null);
-      worker.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+      teachingWatch.current?.();
       teachingActiveRef.current = false; setTeachingActive(false); teachingChoiceResolverRef.current = null;
       if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; }
       setTeachingResult("当前数据质量不足，无法分析"); roundTrialResolveRef.current?.("interrupted"); roundTrialResolveRef.current = null; setError((event as CustomEvent<Error>).detail.message);
     };
-    const onEegBinary = (event: Event) => {
-      const binary = (event as CustomEvent<ArrayBuffer>).detail;
-      worker.postMessage({ type: "eeg", buffer: binary } satisfies WorkerInput, [binary]);
-    };
-    client.addEventListener("eeg", onEeg); client.addEventListener("eeg-binary", onEegBinary);
+    client.addEventListener("eeg", onEeg);
     client.addEventListener("disconnected", onDisconnected); client.addEventListener("protocol-error", onProtocolError);
     return () => { client.removeEventListener("eeg", onEeg); client.removeEventListener("disconnected", onDisconnected);
-      client.removeEventListener("eeg-binary", onEegBinary); client.removeEventListener("protocol-error", onProtocolError);
-      window.clearInterval(publishStatsTimer); client.disconnect(); worker.terminate(); workerRef.current = null; };
+      client.removeEventListener("protocol-error", onProtocolError);
+      window.clearInterval(publishStatsTimer); teachingWatch.current?.(); client.disconnect(); };
   }, []);
 
   useEffect(() => {
@@ -484,11 +433,8 @@ function App() {
   const run = async (operation: () => Promise<void>) => { setError(null); try { await operation(); } catch (cause) { setError((cause as Error).message); } };
   const waitForDealComplete = () => new Promise<void>((resolve) => { dealCompleteResolverRef.current = resolve; });
   const resolveDealComplete = () => { const resolve = dealCompleteResolverRef.current; dealCompleteResolverRef.current = null; resolve?.(); };
-  const configureSignalWorker = (device: DeviceProperties, targetFrequenciesHz = SIMPLE_TARGETS.map((target) => target.frequencyHz), publishAnalysis = false, publishMatches = false, maxTrialSeconds?: number, classifierProfile?: GameClassifierProfile) => {
+  const configureEegTimeout = (device: DeviceProperties) => {
     teachingDataTimeoutRef.current = Math.max(1500, device.samples_per_packet / device.sample_rate_hz * 2000);
-    workerRef.current?.postMessage({ type: "configure", config: { sampleRateHz: device.sample_rate_hz,
-      channelCount: device.channel_count, leadNames: device.lead_names, targetFrequenciesHz,
-      windowSeconds: ONLINE_WINDOW_SECONDS, hopSeconds: 0.25, harmonics: 3, ...(classifierProfile ? gameClassifierPolicy(classifierProfile,targetFrequenciesHz.length) : fbccaDecisionPolicy(targetFrequenciesHz.length)), classifierProfile, publishAnalysis, publishMatches, maxTrialSeconds } } satisfies WorkerInput);
   };
   const runDeviceAction = async (action: DeviceAction, operation: () => Promise<void>) => {
     if (deviceActionPending.current) return;
@@ -515,7 +461,7 @@ function App() {
     const result = await client.command<DeviceProperties>("get_device_properties");
     if (requestGeneration !== acquisitionGenerationRef.current || !client.connected) return;
     setProperties(result.data);
-    configureSignalWorker(result.data);
+    configureEegTimeout(result.data);
     setConnected(true);
   });
   const start = () => runDeviceAction("start", async () => {
@@ -528,7 +474,7 @@ function App() {
     // stale sample-rate configuration from an earlier connection.
     const device = await clientRef.current.command<DeviceProperties>("get_device_properties");
     if (requestGeneration !== acquisitionGenerationRef.current) return;
-    setProperties(device.data); configureSignalWorker(device.data);
+    setProperties(device.data); configureEegTimeout(device.data);
     linkStatsRef.current = emptyStats; setStats(emptyStats); lastSequence.current = null; rateWindow.current = [];
     const sessionId = crypto.randomUUID();
     setTeachingDecision(null); setTeachingDecisionMeta(null); setTeachingAnalysis(null);
@@ -546,7 +492,7 @@ function App() {
     resolveDealComplete();
     realEegTapRef.current?.invalidate(); setActiveSessionId(null);
     const result: CommandResult = await clientRef.current.command("stop_acquisition"); setAcquiring(false);
-    workerRef.current?.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+    teachingWatch.current?.();
     sessionIdRef.current = null;
     teachingTrialIdRef.current = null; teachingChoiceResolverRef.current = null; setTeachingDecision(null); setTeachingDecisionMeta(null); setTeachingAnalysis(null);
     setTrialStage("ready");
@@ -559,31 +505,64 @@ function App() {
     if (!teachingActiveRef.current || !sessionId || !trialId || !targets.length) return;
     teachingLastDataAtRef.current = performance.now();
     const operation = teachingModeRef.current === "operation";
-    workerRef.current?.postMessage({ type: "start_trial", sessionId, trialId } satisfies WorkerInput);
-    void clientRef.current.command<{ markerSampleIndex: string }>("stimulus_marker", {
+    const activeTargetIndex = operation ? operationStimulusIndexRef.current : teachingActiveTargetIndex;
+    const includesTarget = (_: unknown, index: number) => activeTargetIndex === null || index === activeTargetIndex;
+    const sampleRate = properties?.sample_rate_hz;
+    const current = () => teachingActiveRef.current && sessionIdRef.current === sessionId && teachingTrialIdRef.current === trialId;
+    if (operation) {
+      teachingTimerRef.current = window.setTimeout(() => {
+        if (!current()) return;
+        const result = roundDecisionRef.current;
+        if (!result) { finishTeaching("本轮脑电不完整，请重试", "missing_eeg"); return; }
+        setTeachingDecision(result);
+        setTeachingDecisionMeta({ sessionId, trialId });
+        if (result.candidateIndex === null) finishTeaching("本轮未能确定选择");
+        else teachingChoiceResolverRef.current?.(result.candidateIndex);
+      }, TRAINING_TIMING.stimulusMs);
+    }
+    void clientRef.current.command<FlightTriggerReply>("stimulus_trigger_onset", {
       markerType: "stimulus_start", presentationVersion: PRESENTATION_VERSION, cardSetVersion: CARD_SET_VERSION, rasterQuality: CURRENT_RASTER_QUALITY, sessionId, trialId, rendererPerformanceMs: performanceMs,
       plannedRefreshRateHz: displayRefreshRateHz, luminanceBaseline: 0.5, modulationAmplitude: 0.45,
       trialKind: "teaching", teachingMode: teachingModeRef.current,
       cuedTargetIndex: teachingCueIndexRef.current,
       stimulusMode: operation ? operationStimulusModeRef.current : undefined,
-      activeTargetIds: operation ? operationStimulusIndexRef.current === null ? targets.map(({ id }) => id) : [targets[operationStimulusIndexRef.current]?.id]
-        : teachingActiveTargetIndex === null ? targets.map(({ id }) => id) : [targets[teachingActiveTargetIndex]?.id],
-      targets: targets.map(({ id, frequencyHz, phaseRad, x, y }) => ({ id, frequencyHz, phaseRad, x, y })),
+      activeTargetIds: targets.filter(includesTarget).map(({ id }) => id),
+      targets: targets.map(({ id, label, frequencyHz, phaseRad, x, y }) => ({ id, label, frequencyHz, phaseRad, x, y })),
+      ...CARD_FACE_STIMULUS,
+      brightnessMethod: CARD_FACE_BRIGHTNESS_VERSION,
+      modulatedRegionGeometry: teachingGeometryRef.current?.targets.filter(includesTarget).map(({ card }) => card),
       stimulusGeometry: { ...SIMPLE_STIMULUS_GEOMETRY, version: operation ? "teaching-geometry-v3" : "teaching-geometry-v5", referenceY: TEACHING_REFERENCE_Y, referenceVisible: false,
         layout: "horizontal-single-row", targetSize: operation ? "standard" : "teaching-fill" },
       responsiveStimulusGeometry: teachingGeometryRef.current,
-      stimulusFrequencyVersion: "teaching-custom-v2",
+      stimulusFrequencyVersion: "teaching-custom-card-phase-v3",
       stimulusTimingVersion: STIMULUS_TIMING_VERSION,
-      analysisWindowSeconds: ONLINE_WINDOW_SECONDS,
-      classifierVersion: "0.3.0", filterMode: "continuous-fir", filterWarmupSamples: FBCCA_FILTER_WARMUP_SAMPLES,
-      decisionPolicyVersion: FBCCA_POLICY_VERSION, decisionPolicy: fbccaDecisionPolicy(targets.length),
+      liveMode: operation ? "operation" : "principle", targetFrequenciesHz: targets.map(t => t.frequencyHz),
+      analysisWindowSeconds: operation ? 4 : 2, hopSeconds: operation ? undefined : .25,
+      classifierVersion: LIVE_PROTOCOL, filterMode: "sosfiltfilt", scoreOffsetSeconds: .2, rightContextSeconds: .2,
       attentionConfirmed: false, attentionInstruction: teachingCueIndexRef.current,
     }).then((result) => {
       if (!teachingActiveRef.current || sessionIdRef.current !== sessionId || teachingTrialIdRef.current !== trialId) return;
-      workerRef.current?.postMessage({ type: "set_trial_marker", sessionId, trialId, firstSampleIndex: result.data.markerSampleIndex } satisfies WorkerInput);
-    }).catch((cause) => {
-      if (teachingActiveRef.current && sessionIdRef.current === sessionId && teachingTrialIdRef.current === trialId) setError((cause as Error).message);
-    });
+      if (result.data.alignmentSource !== "7110-TRIG" || !/^\d+$/.test(result.data.markerSampleIndex))
+        throw new Error("未收到教学刺激的硬件 TRIG");
+      if (!sampleRate) throw new Error("缺少教学采集的采样率");
+      // Match the gateway: effective window plus the 0.20 s onset offset and right context.
+      const firstWindowEnd = BigInt(result.data.markerSampleIndex) +
+        BigInt((operation ? 4 : 2) * sampleRate + 2 * Math.round(.2 * sampleRate));
+      teachingWatch.current?.();
+      teachingWatch.current = watchLiveWindows(clientRef.current, sessionId, trialId, w => {
+        if (!current() || teachingTimingPendingRef.current) return;
+        const { broad, ageMs, more, ...values } = w;
+        const decision: BciDecision = { ...values, sessionId, trialId, classifierName: "FBCCA",
+          classifierVersion: LIVE_PROTOCOL, effectiveWindowSamples: w.windowEndSample - w.windowStartSample };
+        roundDecisionRef.current = decision;
+        void clientRef.current.command("bci_decision", { ...decision, rightContextSeconds: .2 }).catch(cause => setError((cause as Error).message));
+        if (operation) { teachingWatch.current?.(); return; }
+        setTeachingDecision(decision); setTeachingDecisionMeta({ sessionId, trialId });
+        setTeachingAnalysis(principleAnalysis(w, sessionId, trialId));
+      }, message => {
+        if (current()) finishTeaching(`脑电分析中断：${message}`, "decode_error");
+      }, () => teachingSampleEndRef.current >= firstWindowEnd);
+    }).catch(cause => { if (current()) finishTeaching((cause as Error).message, "trigger_error"); });
   };
 
   const onTeachingTimingDisruption = (warning: boolean, invalidate: boolean) => {
@@ -593,7 +572,11 @@ function App() {
       teachingTimingPendingRef.current = true;
       roundDecisionRef.current = null;
       setTeachingAnalysis(null); setTeachingDecision(null); setTeachingDecisionMeta(null);
-      workerRef.current?.postMessage({ type: "invalidate_stimulus_window", sessionId, trialId, revision: ++teachingTimingRevisionRef.current } satisfies WorkerInput);
+      if (teachingModeRef.current === "operation") { finishTeaching("显示中断，请重试本轮", "display_interrupted"); return; }
+      const revision = ++teachingTimingRevisionRef.current;
+      void clientRef.current.command("live_invalidate", { sessionId, trialId }).then(() => {
+        if (teachingTrialIdRef.current === trialId && revision === teachingTimingRevisionRef.current) teachingTimingPendingRef.current = false;
+      }).catch(cause => { if (teachingActiveRef.current && teachingTrialIdRef.current === trialId) finishTeaching((cause as Error).message, "display_interrupted"); });
     }
     setTeachingResult(warning ? "显示不稳定：刺激继续，等待完整稳定 EEG 窗口" : invalidate ? "明显卡顿：刺激继续，重新积累稳定 EEG 窗口" : teachingModeRef.current === "operation" ? "请注视目标" : "刺激中");
   };
@@ -605,7 +588,7 @@ function App() {
       markerType: "stimulus_end", sessionId, trialId, trialKind: "teaching",
       teachingMode: teachingModeRef.current, rendererPerformanceMs: frameStats.lastFramePerformanceMs,
       durationMs: frameStats.lastFramePerformanceMs - frameStats.firstFramePerformanceMs,
-      endReason: teachingEndReasonRef.current, ...frameStats,
+      endReason: teachingEndReasonRef.current, analysisError: teachingAnalysisErrorRef.current ?? undefined, ...frameStats,
     }).catch((cause) => setError((cause as Error).message));
     teachingTrialIdRef.current = null;
   };
@@ -630,11 +613,12 @@ function App() {
     teachingActiveRef.current = false;
     operationStimulusModeRef.current = "NONE";
     teachingEndReasonRef.current = endReason;
+    teachingAnalysisErrorRef.current = endReason === "decode_error" ? message : null;
     if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; }
     setTeachingActive(false); setTeachingResult(message);
     teachingCueIndexRef.current = null;
     teachingChoiceResolverRef.current = null;
-    workerRef.current?.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+    teachingWatch.current?.();
     const resolve = roundTrialResolveRef.current; roundTrialResolveRef.current = null;
     resolve?.(endReason === "round_pause" ? "paused" : message.startsWith("选择正确") ? "correct" : message.startsWith("选择了") ? "incorrect" : message.includes("未能确定") && endReason === "teaching_complete" ? "rejected" : "interrupted");
   };
@@ -693,7 +677,8 @@ function App() {
     }
     if (preparationGeneration !== teachingPreparationGenerationRef.current) return;
     if (!connected || !acquiring || !sessionIdRef.current) throw new Error("EEG 采集会话已停止，请重新开始采集");
-    configureSignalWorker(properties!, frequencies, teachingMode === "principle", Boolean(operationTrial), teachingMode === "operation" ? TRAINING_TIMING.stimulusMs / 1000 : undefined);
+    if (properties.sample_rate_hz <= 104 || properties.lead_names.filter(n => n.trim().toUpperCase() === "TRIG").length !== 1)
+      throw new Error("教学识别需要唯一的 TRIG 导联和高于 104 Hz 的采样率");
     roundDecisionRef.current = null;
     teachingModeRef.current = teachingMode;
     const cue = teachingMode === "operation" ? operationTrial?.target ?? (singleStimulusMode === "LEFT_ONLY" ? 0 : singleStimulusMode === "RIGHT_ONLY" ? 1 : singleStimulusMode === "BOTH" ? Math.min(singleTarget, teachingTargets.length - 1) : Math.floor(Math.random() * teachingTargets.length)) : teachingActiveTargetIndex;
@@ -703,6 +688,8 @@ function App() {
     operationStimulusModeRef.current = stimulusMode;
     teachingTimingPendingRef.current = false;
     teachingTrialIdRef.current = crypto.randomUUID();
+    teachingSampleEndRef.current = 0n;
+    teachingAnalysisErrorRef.current = null;
     teachingLastDataAtRef.current = performance.now();
     teachingActiveRef.current = true;
     teachingEndReasonRef.current = "teaching_complete";
@@ -727,7 +714,7 @@ function App() {
     }
     setTeachingActive(true);
     setTeachingResult(teachingMode === "operation" ? `请注视 ${teachingTargets[cue ?? 0].label}` : "刺激中");
-    if (teachingMode === "operation") teachingTimerRef.current = window.setTimeout(() => finishTeaching("本轮未能确定选择"), TRAINING_TIMING.stimulusMs);
+
   };
   const startTeachingStimulus = () => run(async () => { roundRef.current?.reset(); await performTeachingStimulus(); });
   roundRunTrialRef.current = (trial, index) => new Promise<TrialOutcome>((resolve, reject) => {
@@ -739,7 +726,7 @@ function App() {
   roundInterruptRef.current = () => {
     teachingPreparationGenerationRef.current++;
     if (teachingTimerRef.current !== null) { window.clearTimeout(teachingTimerRef.current); teachingTimerRef.current = null; }
-    workerRef.current?.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+    teachingWatch.current?.();
     const paused = Boolean(roundRef.current?.state.paused);
     if (teachingActiveRef.current || teachingPreparingRef.current || roundTrialResolveRef.current) finishTeaching(paused ? "训练已暂停" : "训练已结束", paused ? "round_pause" : "round_stop");
     teachingPreparingRef.current = false; setTeachingPreparing(false); setTrainingCountdown(0);
@@ -774,7 +761,7 @@ function App() {
   };
   const gamePresentation = challengeRecord ? challengePresentation(challengeRecord.configuration.stimulus) : PRESENTATION_VERSION;
   const activeGameClassifier = PAIRED_PROTOCOL;
-  const gameAppearance = challengeRecord ? challengeAppearance(challengeRecord.configuration.stimulus) : "card-face";
+  const gameAppearance = challengeRecord ? challengeAppearance(challengeRecord.configuration.stimulus) : CARD_FACE_STIMULUS.targetAppearance;
   const gameTargetSize = challengeRecord ? challengeTargetSize(challengeRecord.configuration.stimulus) : GAME_SIZE_PROFILE;
   const gameCardSet = challengeRecord ? challengeCardSet(challengeRecord.configuration.stimulus) : CARD_SET_VERSION;
   const activePresentation = appView === "game" ? gamePresentation : PRESENTATION_VERSION;
@@ -792,7 +779,7 @@ function App() {
   const gameRasterQuality = challengeRecord ? challengeRasterQuality(challengeRecord.configuration.stimulus) : CURRENT_RASTER_QUALITY;
   const sendGameMarker = (payload: Record<string, unknown>, command: "stimulus_marker" | "card_stimulus_onset" = "stimulus_marker") => challengeSimulation
     ? Promise.resolve({ data: { markerSampleIndex: "0", alignmentSource: "simulation" } })
-    : clientRef.current.command<{ markerSampleIndex: string; alignmentSource?: string }>(command, { presentationVersion: gamePresentation, cardSetVersion: gameCardSet, gameSizeProfile: gameTargetSize, rasterQuality: gameRasterQuality, classifierProfile: activeGameClassifier, classifierName: decoder, targetAppearance: gameAppearance, stimulusFootprint: gameAppearance === "card-face" ? "card" : "seat", brightnessMethod: gameAppearance === "card-face" ? CARD_FACE_BRIGHTNESS_VERSION : "42+178*luminance-v1", ...payload });
+    : clientRef.current.command<{ markerSampleIndex: string; alignmentSource?: string }>(command, { presentationVersion: gamePresentation, cardSetVersion: gameCardSet, gameSizeProfile: gameTargetSize, rasterQuality: gameRasterQuality, classifierProfile: activeGameClassifier, classifierName: CARD_DECODER, targetAppearance: gameAppearance, stimulusFootprint: gameAppearance === "card-face" ? CARD_FACE_STIMULUS.stimulusFootprint : "seat", brightnessMethod: gameAppearance === "card-face" ? CARD_FACE_BRIGHTNESS_VERSION : "42+178*luminance-v1", ...payload });
   const challengeAction = async (action: () => Promise<void>) => {
     if (challengeActionRef.current) return;
     challengeActionRef.current = true; setChallengeBusy(true); setError(null);
@@ -860,11 +847,10 @@ function App() {
     const sessionId = sessionIdRef.current;
     if (!sessionId || document.hidden) { cancelGameTrialForDisplay("EEG 或显示尚未就绪"); return; }
     const trialId = crypto.randomUUID();
-    const count:Level = gameMode==="simple" ? 2 : 4;
-    const modelId = selectedModel(count);
+    const count = gameMode === "simple" ? 2 : 4;
     if (!challengeSimulation) {
-      if (decoder==="eTRCA" && !modelId) throw new Error("请先训练或载入本人当前难度的 eTRCA 模型");
-      await clientRef.current.command("paired_prepare",{sessionId,count,modelId});
+      const prepared = await clientRef.current.command<{ protocol: string }>("paired_prepare", { sessionId, count, pairedProtocol: PAIRED_PROTOCOL });
+      if (prepared.data.protocol !== PAIRED_PROTOCOL) throw new Error("牌桌识别协议不一致，请更新游戏与网关");
       if (!stillCurrent()) return;
     }
     setTrialStage("preview"); await wait(challengeSimulation ? 1 : GAME_PRESENTATION[gameMode].observationMs); if (!stillCurrent()) return;
@@ -888,12 +874,13 @@ function App() {
     }
     const onsetMs = performance.now();
     gameFirstFrameRef.current = challengeSimulation ? onsetMs : null;
-    const trial: GameEegTrial = { classifierName: decoder, sessionId, trialId, frequencies: targets.map(target => target.frequencyHz), onsetMs, logicalStartMs: onsetMs, sampleRateHz: properties!.sample_rate_hz };
-    gameEegTrialRef.current = trial; gameMarkerTrialRef.current = trial; gameTimingPendingRef.current = false;
+    const trial: GameEegTrial = { classifierName: CARD_DECODER, sessionId, trialId, frequencies: targets.map(target => target.frequencyHz), onsetMs, logicalStartMs: onsetMs, sampleRateHz: properties!.sample_rate_hz };
+    gameEegTrialRef.current = trial; gameMarkerTrialRef.current = trial;
     gameLastDataAtRef.current = onsetMs;
     stimulusEndReasonRef.current = "game_stimulus_deadline";
     const choice = new Promise<number | null>(resolve => { gameChoiceResolverRef.current = resolve; });
     let triggerSampleIndex: string | null = null;
+    let scoredWindowEndMs: number | undefined;
     const startMarker = { markerType: "stimulus_start", presentationVersion: gamePresentation, sessionId, trialId: trial.trialId,
       logicalStimulusStartMs: onsetMs, plannedRefreshRateHz: refreshRate, luminanceBaseline: .5, modulationAmplitude: .45,
       trialKind: "online", cuedTargetIndex: null, activeTargetIds: targets.map(target => target.id),
@@ -901,10 +888,9 @@ function App() {
       responsiveStimulusGeometry: gameGeometryRef.current,
       modulatedRegionGeometry: gameGeometryRef.current?.targets.map(t => gameAppearance === "card-face" ? t.card : t.ring),
       stimulusFrequencyVersion: PAIRED_PROTOCOL, pairedProtocol: PAIRED_PROTOCOL,
-      stimulusTimingVersion: STIMULUS_TIMING_VERSION, analysisWindowSeconds: 2,
-      classifierVersion: PAIRED_PROTOCOL, filterMode:"causal-butterworth-6-32-notch-48-52",
-      filterWarmupSamples:Math.round(.2*properties!.sample_rate_hz), analysisOnsetSeconds:.2,
-      controlOnsetSeconds:.14, filterWarmupReference:"before-TRIG", modelId,
+      stimulusTimingVersion: STIMULUS_TIMING_VERSION, analysisWindowSecondsList: [1, 1.25, 1.5, 1.75, 2],
+      classifierVersion: PAIRED_PROTOCOL, filterMode: "zero-phase-butterworth-6-32-notch-48-52",
+      analysisOnsetSeconds: .2, preTriggerSeconds: .2, rightContextSeconds: .2,
       gameMode, roundNumber: gameRoundNumber + 1, retry: false, challengeId: challenge?.id, challengeRuleVersion: challenge?.configuration.ruleVersion,
       referenceCard: round.reference, candidateCards: round.candidates, correctIndex: round.correctIndex,
       targets: targets.map(({ id, label, frequencyHz, phaseRad, x, y }) => ({ id, label, frequencyHz, phaseRad, x, y })) };
@@ -924,12 +910,15 @@ function App() {
               throw new Error("网关未返回有效的 TRIG 采样序号");
             }
             triggerSampleIndex = data.markerSampleIndex;
-            const result=await clientRef.current.command<{choices:Partial<Record<Decoder,number|null>>}>("paired_capture",
-              {sessionId,trialId,count,modelId,role:"game",label:round.correctIndex});
+            const result=await clientRef.current.command<{ choices: { FBCCA: number | null }; windowEndMs: number }>("paired_capture",
+              {sessionId,trialId,count,role:"game",label:round.correctIndex});
             if (gameEegTrialRef.current!==trial) return;
-            const choice=result.data.choices[decoder] ?? null;
-            await clientRef.current.command("paired_commit",{sessionId,trialId,count});
-            if (gameEegTrialRef.current===trial) gameChoiceResolverRef.current?.(choice);
+            const { choices, windowEndMs } = result.data;
+            if (!Number.isFinite(windowEndMs) || (choices.FBCCA !== null &&
+                (!Number.isInteger(choices.FBCCA) || choices.FBCCA < 0 || choices.FBCCA >= count)))
+              throw new Error("多窗判决结果无效");
+            scoredWindowEndMs = windowEndMs;
+            gameChoiceResolverRef.current?.(choices.FBCCA);
           })
           .catch(cause => {
             if (gameEegTrialRef.current === trial) gameAbortRef.current(`EEG 未对齐，本轮已取消：${(cause as Error).message}`);
@@ -942,12 +931,12 @@ function App() {
           gameStimulusTimerRef.current = window.setTimeout(() => {
             if (gameEegTrialRef.current !== trial) return;
             if (triggerSampleIndex === null) gameAbortRef.current("未收到 TRIG 回标，本轮已取消");
-            else gameChoiceResolverRef.current?.(null);
+            else gameAbortRef.current("多窗判决超时，本轮已取消");
           }, Math.max(0, firstFrameMs + GAME_STIMULUS_MS + GAME_ANALYSIS_GRACE_MS - performance.now()));
         }, Math.max(0, firstFrameMs + GAME_STIMULUS_MS - performance.now()));
       };
     }
-    setTrialStage("stimulus"); setTrialResult("采集中 · 请注视所选牌");
+    setTrialStage("stimulus"); setTrialResult("请注视所选牌");
     const simulationOrdinal = challenge ? challengeMetrics(challenge).completed : gameRoundNumber;
     const selected = challengeSimulation
       ? await wait(12).then(() => simulationOrdinal % 7 === 0 ? null : simulationOrdinal % 5 === 0 ? (round.correctIndex + 1) % round.candidates.length : round.correctIndex)
@@ -958,20 +947,27 @@ function App() {
     gameStimulusTimerRef.current = null;
     stimulusEndReasonRef.current = selected === null ? "game_rejected" : "game_classified";
     const decisionEndedMs = performance.now();
-    const decisionTime = decisionEndedMs - (gameFirstFrameRef.current ?? onsetMs);
+    const feedbackElapsedMs = decisionEndedMs - (gameFirstFrameRef.current ?? onsetMs);
+    const decisionTime = challengeSimulation ? (selected === null ? 2200 : 1450 + 250*(simulationOrdinal%4)) : scoredWindowEndMs;
+    if (decisionTime === undefined) throw new Error("缺少有效窗结束时间，本轮已取消");
     const recordGameResult = (outcome: "correct" | "incorrect" | "rejected", totalScore: number) => {
       return sendGameMarker({ markerType: "game_result", sessionId, trialId: trial.trialId,
         gameMode, roundNumber: gameRoundNumber + 1, selectedIndex: selected, correctIndex: round.correctIndex,
-        outcome, triggerSampleIndex, decisionTimeMs: decisionTime, totalScore, challengeId: challenge?.id, challengeAttemptId: challengeAttemptRef.current,
+        outcome, triggerSampleIndex, decisionTimeMs: decisionTime, feedbackElapsedMs, totalScore, challengeId: challenge?.id, challengeAttemptId: challengeAttemptRef.current,
         referenceCard: round.reference, candidateCards: round.candidates,
-        source: decoder, pairedProtocol: PAIRED_PROTOCOL, attentionConfirmed: false });
+        source: CARD_DECODER, pairedProtocol: PAIRED_PROTOCOL, attentionConfirmed: false });
     };
     gameEegTrialRef.current = null; gameLastDataAtRef.current = 0;
-    workerRef.current?.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+    teachingWatch.current?.();
     setGameSelectedIndex(selected);
     setTrialStage("feedback");
     const scored = scoreChoice(gameMode, gameScore, gameStreak, selected, round.correctIndex, decisionTime);
     const outcome = selected === null ? "rejected" : scored.correct ? "correct" : "incorrect";
+    setTrialResult(selected === null ? "本轮未确定 / 拒识，进入下一轮" : `EEG 选择：${cardLabel(round.candidates[selected])} · ${scored.correct ? `正确，+${scored.gained}` : `选择错误，正确答案是 ${cardLabel(round.candidates[round.correctIndex])}`}`);
+    if (!challengeSimulation) {
+      await clientRef.current.command("paired_commit",{sessionId,trialId,count});
+      if (!stillCurrent()) return;
+    }
     if (challenge) {
       await recordGameResult(outcome, scored.total);
       if (!stillCurrent()) return;
@@ -980,7 +976,8 @@ function App() {
       if (!attemptId) throw new Error("挑战尝试记录缺失");
       await challengeSessionRef.current!.mutate(r => {
         const finished = finishAttempt(r, attemptId, { outcome, selectedIndex: selected,
-          logicalStartMs: onsetMs, firstFrameMs: gameFirstFrameRef.current, endedMs: decisionEndedMs, reason: null });
+          logicalStartMs: onsetMs, firstFrameMs: gameFirstFrameRef.current, endedMs: decisionEndedMs,
+          windowEndMs: decisionTime, reason: null });
         if (challengeSimulation) finished.restUntil = 0;
         return finished;
       });
@@ -996,14 +993,13 @@ function App() {
     setGameCorrect(nextCorrect); setGameIncorrect(nextIncorrect); setGameUncertain(nextUncertain);
     setGameDecisionTimeTotal(nextDecisionTimeTotal); setGameDecisionCount(nextDecisionCount);
     const maximumStreak = Math.max(gameMaxStreak, scored.streak); setGameMaxStreak(maximumStreak);
-    setTrialResult(selected === null ? "本轮未确定 / 拒识，进入下一轮" : `EEG 选择：${cardLabel(round.candidates[selected])} · ${scored.correct ? `正确，+${scored.gained}` : `选择错误，正确答案是 ${cardLabel(round.candidates[round.correctIndex])}`}`);
     setTrialStage("feedback"); await wait(challengeSimulation ? 12 : GAME_FEEDBACK_MS); if (!stillCurrent()) return;
     const nextRound = gameRoundNumber + 1; setGameRoundNumber(nextRound); setTrialStage("ready");
     if (nextRound >= gameLength) {
       modalReturnFocusRef.current = null;
       setGameRunning(false); setGameFinished(true);
       setRestSeconds(challenge ? Math.max(0, Math.ceil((challengeSessionRef.current!.record!.restUntil - Date.now()) / 1000)) : gameLength === 10 ? 30 : 60);
-      setTrialResult(`本局完成：${scored.total} 分，最高连胜 ${maximumStreak}`);
+      setTrialResult(`本局结束：${scored.total} 分，最高连胜 ${maximumStreak}`);
     }
     } catch (cause) { gameAbortRef.current(`游戏已暂停：${(cause as Error).message}`); throw cause; }
   });
@@ -1028,7 +1024,7 @@ function App() {
     stimulusEndReasonRef.current = "game_canceled";
     if (gameStimulusTimerRef.current !== null) window.clearTimeout(gameStimulusTimerRef.current);
     gameStimulusTimerRef.current = null;
-    workerRef.current?.postMessage({ type: "stop_trial" } satisfies WorkerInput);
+    teachingWatch.current?.();
     setGameRunning(false);
     gameRunningRef.current = false;
     challengeAttemptRef.current = null;
@@ -1058,7 +1054,7 @@ function App() {
   const onGameTimingDisruption = (warning: boolean, invalidate: boolean) => {
     const trial = gameEegTrialRef.current; if (!trial) return;
     if (invalidate) {
-      cancelGameTrialForDisplay("本轮固定取窗内显示时序异常，请重做");
+      cancelGameTrialForDisplay("本轮识别期间显示时序异常，请重做");
       return;
     }
     if (warning) setTrialResult("请注视所选牌 · 显示不稳定");
@@ -1124,13 +1120,28 @@ function App() {
   const gameConsoleStatus = restSeconds > 0
     ? `轮间休息 ${restSeconds} 秒`
     : gameFinished
-      ? "游戏结束"
+      ? "本局结束"
       : gameRunning
         ? trialStage === "preview"
           ? trialResult === "正在检查显示" ? trialResult : "观察参考牌 · 找到目标"
           : gameStageLabels[trialStage]
         : (trialResult || "等待开始");
   const workspaceRoot = useRef<HTMLElement>(null);
+  const teachingSettingsLocked = teachingActive || teachingPreparing || roundState.active;
+  const teachingIsOperation = teachingMode === "operation";
+  const currentTargetCount = teachingIsOperation ? operationTargetCount : teachingTargetCount;
+  const stimulusChoices = [
+    { value: "TARGET_ONLY", label: "目标单闪" },
+    ...(operationTargetCount === 2 ? SIDE_STIMULI : []),
+    { value: "BOTH", label: "同时闪烁" },
+  ] as const;
+  const teachingTargetChoices = teachingTargets.map((target, index) => ({ value: index, label: target.label }));
+  const changeTeachingTargetCount = (count: number) => {
+    if (teachingIsOperation) {
+      setOperationTargetCount(count);
+      if (count !== 2 && (singleStimulusMode === "LEFT_ONLY" || singleStimulusMode === "RIGHT_ONLY")) setSingleStimulusMode("TARGET_ONLY");
+    } else setTeachingTargetCount(count);
+  };
   const entranceSelector = appView === "game" ? ".game-workspace" : appView === "teaching" && teachingWorkspace === "course" ? ".teaching-lesson" : appView === "teaching" ? ".teaching-panel" : ".dashboard > :not(.app-header):not(.error)";
   useWorkspaceEntrance(workspaceRoot, `${appView}/${teachingWorkspace}/${teachingMode}/${teachingCourseId}`, entranceSelector,
     !gameRunning && !teachingActive && !teachingPreparing && !roundState.active && trialStage === "ready");
@@ -1145,17 +1156,15 @@ function App() {
         buttons[(index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length].focus();
       }}>
         <button className="app-header__action" aria-current={appView === "game" ? "page" : undefined} onClick={() => setAppView("game")} disabled={windwayBusy || trialStage !== "ready" || teachingActive}><span>游戏牌桌</span></button>
-        <button className="app-header__action" aria-current={appView === "windway" ? "page" : undefined} onClick={() => setAppView("windway")} disabled={deviceControlsLocked || challengeBusy || Boolean(challengeSaveError) || restSeconds > 0}><span>纸飞机</span></button>
+        <button className="app-header__action" aria-current={appView === "windway" ? "page" : undefined} onClick={() => setAppView("windway")} disabled={deviceControlsLocked || challengeBusy || Boolean(challengeSaveError) || restSeconds > 0}><span>公路驾驶</span></button>
         <button className="app-header__action" aria-controls="teaching-workspace" aria-current={appView === "teaching" ? "page" : undefined} onClick={() => setAppView("teaching")} disabled={windwayBusy || gameRunning || trialStage !== "ready" || teachingActive}><span>教学模式</span></button>
       </nav>}
       status={<DeviceControls id={devicePanelId} workspace={appView} gatewayStatus={gatewayStatus}
-        connected={connected} acquiring={acquiring} locked={deviceControlsLocked} modelSaving={modelSaving}
+        connected={connected} acquiring={acquiring} locked={deviceControlsLocked}
         pending={deviceAction} error={deviceError} onStartGateway={startGateway} onConnect={connect}
         onStart={start} onStop={stop} onDiagnostics={() => setAppView("lab")} />} />}
     {error && !windwayBusy && <div className="error" role="alert">{error}</div>}
-    {appView === "lab" && <section className="lab-device-workspace" aria-labelledby="device-diagnostics-title">
-    <div className="actions lab-device-toolbar"><div className="lab-device-toolbar__status"><h2 id="device-diagnostics-title">设备与诊断</h2><strong>{connected ? `设备已连接 · ${acquiring ? "采集中" : "未采集"}` : "设备未连接"}</strong></div><div className="lab-device-toolbar__actions"><button type="button" className="paper-primary" popoverTarget={devicePanelId} disabled={deviceControlsLocked}>连接与采集</button>
-      <button className="secondary" onClick={() => window.brainGameDesktop.openSessionFolder()}>会话目录</button></div></div>
+    {appView === "lab" && <section className="lab-device-workspace" aria-label={pageTitles.lab}>
     <div className="grid lab-device-main"><article className="card"><h2>设备属性</h2><dl>
       <div><dt>连接</dt><dd>{connected ? "已连接" : "未连接"}</dd></div><div><dt>采样率</dt><dd>{properties ? `${properties.sample_rate_hz} Hz` : "—"}</dd></div>
       <div><dt>通道</dt><dd>{properties?.channel_count ?? "—"}</dd></div><div><dt>每包样本</dt><dd>{properties?.samples_per_packet ?? "—"}</dd></div>
@@ -1186,18 +1195,28 @@ function App() {
           <button aria-current={teachingMode === "principle" ? "page" : undefined} onClick={() => changeTeachingMode("principle")} disabled={teachingActive || teachingPreparing || roundState.active}>原理演示</button>
           <button aria-current={teachingMode === "operation" ? "page" : undefined} onClick={() => changeTeachingMode("operation")} disabled={teachingActive || teachingPreparing || roundState.active}>操作训练</button></div></div>
         <details key={`settings-${teachingMode}`} className="teaching-settings-details" open={teachingMode === "principle" ? true : undefined}>
-          <summary aria-disabled={teachingActive || teachingPreparing || roundState.active} onClick={(event) => { if (teachingActive || teachingPreparing || roundState.active) event.preventDefault(); }} title={teachingActive ? "训练期间保持布局稳定，停止后可展开参数。" : undefined}>{teachingMode === "principle" ? "演示控制" : "刺激参数"}</summary>
-        <div className="teaching-settings">
-          {teachingTargets.map((target, index) => <label key={target.id}>{target.label} 频率
-            <input type="number" min="6" max="30" step="0.5" value={target.frequencyHz}
-              onChange={(event) => updateTeachingFrequency(index, Number(event.target.value))} disabled={teachingActive || teachingPreparing || roundState.active} /> Hz</label>)}
-          <label>目标数量 <select value={teachingMode === "operation" ? operationTargetCount : teachingTargetCount} onChange={(event) => { const count = Number(event.target.value); if (teachingMode === "operation") { setOperationTargetCount(count); if (count !== 2 && (singleStimulusMode === "LEFT_ONLY" || singleStimulusMode === "RIGHT_ONLY")) setSingleStimulusMode("TARGET_ONLY"); } else setTeachingTargetCount(count); }} disabled={teachingActive || teachingPreparing || roundState.active}><option value={2}>2 个</option><option value={3}>3 个</option><option value={4}>4 个</option></select></label>
-          {teachingMode === "operation" && <>
-            <label>单试次刺激 <select aria-label="单试次刺激条件" value={singleStimulusMode} disabled={teachingActive || teachingPreparing || roundState.active} onChange={event => setSingleStimulusMode(event.target.value as typeof singleStimulusMode)}><option value="TARGET_ONLY">目标单闪</option>{operationTargetCount === 2 && <><option value="LEFT_ONLY">左牌单闪</option><option value="RIGHT_ONLY">右牌单闪</option></>}<option value="BOTH">同时闪烁</option></select></label>
-            {singleStimulusMode === "BOTH" && <label>注视目标 <select aria-label="单试次注视目标" value={Math.min(singleTarget, operationTargetCount - 1)} disabled={teachingActive || teachingPreparing || roundState.active} onChange={event => setSingleTarget(Number(event.target.value))}>{teachingTargets.map((target, index) => <option key={target.id} value={index}>{target.label}</option>)}</select></label>}
-          </>}
-          {teachingMode === "principle" && <label>观察目标 <select value={teachingActiveTargetIndex ?? "all"} onChange={(event) => setTeachingActiveTargetIndex(event.target.value === "all" ? null : Number(event.target.value))} disabled={teachingActive}><option value="all">全部目标</option>{teachingTargets.map((target, index) => <option key={target.id} value={index}>{target.label} · {target.frequencyHz} Hz</option>)}</select></label>}
-         </div>
+          <summary aria-disabled={teachingSettingsLocked} onClick={event => { if (teachingSettingsLocked) event.preventDefault(); }}>
+            <strong>刺激设置</strong>
+          </summary>
+          <div className="teaching-settings">
+            <div className="teaching-settings__choices">
+              <TeachingChoices label="目标数量" value={currentTargetCount} options={TEACHING_TARGET_COUNTS}
+                disabled={teachingSettingsLocked} onChange={changeTeachingTargetCount} />
+              {teachingIsOperation ? <>
+                <TeachingChoices label="单试次刺激条件" value={singleStimulusMode} options={stimulusChoices}
+                  disabled={teachingSettingsLocked} onChange={setSingleStimulusMode} />
+                {singleStimulusMode === "BOTH" && <TeachingChoices label="注视目标" value={Math.min(singleTarget, operationTargetCount - 1)}
+                  options={teachingTargetChoices} disabled={teachingSettingsLocked} onChange={setSingleTarget} />}
+              </> : <TeachingChoices label="观察目标" value={teachingActiveTargetIndex ?? "all"}
+                options={[{ value: "all", label: "全部目标" }, ...teachingTargetChoices]}
+                disabled={teachingSettingsLocked} onChange={value => setTeachingActiveTargetIndex(value === "all" ? null : value)} />}
+            </div>
+            <div className="teaching-settings__frequencies">
+              {teachingTargets.map((target, index) => <label key={target.id}>{target.label} 频率
+                <input type="number" min="6" max="30" step="0.5" value={target.frequencyHz}
+                  onChange={event => updateTeachingFrequency(index, Number(event.target.value))} disabled={teachingSettingsLocked} /> Hz</label>)}
+            </div>
+          </div>
         </details>
         <TrainingControlBar key={`control-${teachingMode}`} mode={teachingMode} countdown={trainingCountdown} trial={teachingTrialNumber} running={teachingActive} preparing={teachingPreparing} result={teachingResult} error={error}>
           {teachingMode === "operation" && roundState.active ? <>
@@ -1213,7 +1232,7 @@ function App() {
       <div className={`teaching-run-layout ${teachingRunIsPrinciple ? "principle-demo-layout" : teachingRunIsOperation ? "operation-focus-layout" : ""}`}>
       <section id="teaching-run-workspace" className="teaching-workspace-panel teaching-run-workspace" role="tabpanel" aria-label="演示与训练工作区" tabIndex={-1} hidden={teachingWorkspace !== "run"}>
         <div className={`stimulus-stage ${teachingRunIsOperation && roundState.phase === "ROUND_COMPLETE" ? "stimulus-stage--results" : ""}`} aria-label="训练刺激主区域">
-        <StimulusTable active={teachingActive} targets={teachingTargets} activeTargetIndex={teachingMode === "operation" ? operationStimulusIndex : teachingActiveTargetIndex}
+        <StimulusTable {...CARD_FACE_STIMULUS} active={teachingActive} targets={teachingTargets} activeTargetIndex={teachingMode === "operation" ? operationStimulusIndex : teachingActiveTargetIndex}
           targetSize={teachingRunIsPrinciple ? "teaching-fill" : "standard"}
           onGeometryChange={snapshot => { teachingGeometryRef.current = snapshot; }}
           referenceLabel="9♠" referenceY={TEACHING_REFERENCE_Y} showReference={false} compactCards={false} showFrequencyLabels refreshRateHz={displayRefreshRateHz ?? 60} onFirstFrame={onTeachingFirstFrame} onFrameStats={onTeachingFrameStats}
@@ -1242,12 +1261,11 @@ function App() {
       </aside>
       </div>
     </article>}
-    {appView === "windway" && <WindwayGame onBusy={setWindwayBusy} packets={windwayPackets} requestTrigger={requestFlightTrigger} sessionId={connected && acquiring ? activeSessionId : null} leads={properties?.lead_names} rate={properties?.sample_rate_hz} />}
-    {appView === "game" && trainingOpen && <PairedTraining client={clientRef.current} sessionId={activeSessionId} initialCount={gameMode==="simple"?2:4} onClose={()=>{setTrainingOpen(false);setModelRevision(v=>v+1);}}/>}
-    {appView === "game" && !trainingOpen && <section className={`game-workspace ${gameRunning || gameFinished ? "game-focus" : ""} ${gameRunning ? "game-live" : ""}`} aria-label="游戏工作区">
+    {appView === "windway" && <WindwayGame onBusy={setWindwayBusy} packets={windwayPackets} requestTrigger={requestFlightTrigger} client={clientRef.current} sessionId={connected && acquiring ? activeSessionId : null} leads={properties?.lead_names} rate={properties?.sample_rate_hz} />}
+    {appView === "game" && <section className={`game-workspace ${gameRunning || gameFinished ? "game-focus" : ""} ${gameRunning ? "game-live" : ""}`} aria-label="游戏工作区">
       {!gameRunning && !gameFinished && <div className="game-console game-console--setup" aria-label="游戏控制台">
         <GameSettingsFold mode={gameMode} length={selectedGameLength} lengthDisabled={restSeconds > 0} onMode={selectGameMode} onLength={setSelectedGameLength} />
-        <div className="game-setup-status"><span>{gameConsoleStatus}</span> · <label>识别 <select value={decoder} onChange={e=>setDecoder(e.target.value as Decoder)}><option>FBCCA</option><option>eTRCA</option></select></label> <button onClick={()=>setTrainingOpen(true)}>训练与验证</button></div>
+        <div className="game-setup-status" role="status"><span>{gameConsoleStatus}</span></div>
         <div className="game-console__actions game-console__actions--challenge">
           <button className="secondary game-console__challenge" onClick={() => changeGamePage("challenge")} disabled={challengeBusy || Boolean(challengeSaveError) || restSeconds > 0}><svg className="paper-action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 4 10 .4-.6 6.8c-.4 5-8.3 5.2-8.8-.1L7 4Zm.4 2H3.5c-.6 4 1.2 6 4.2 6M17 6h3.5c.5 3.8-1 5.7-4 6M12 15v5m-4 1 8-.3" /></svg>两关挑战</button>
           <button className="secondary game-console__rules" onClick={openGameRules} disabled={challengeBusy || Boolean(challengeSaveError)}><svg className="paper-action-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M12 5C9 3 5 3 2.5 4l.5 15c3-1 6-1 9 1 3-2 6-2 9-1l.5-15C19 3 15 3 12 5Zm0 0v15M5 8l4 .5M5 12l4 .5m6-4 4-.5m-4 4 4-.5" /></svg>规则</button>
@@ -1256,10 +1274,10 @@ function App() {
       </div>}
       <article className="experiment-card table-only game-table-card">
         <div className="game-table-frame" data-game-size={gameTargetSize} data-classifier={activeGameClassifier} data-presentation={gamePresentation}>
-          <StimulusTable targetAppearance={gameAppearance} stimulusFootprint={gameAppearance === "card-face" ? "card" : "seat"} targetSize={gameTargetSize} presentationVersion={gamePresentation} cardSetVersion={gameCardSet} rasterQuality={gameRasterQuality} surface="game" active={!challengeSimulation && trialStage === "stimulus"} dealing={!challengeSimulation && trialStage === "dealing"} targets={gameVisualTargets} activeTargetIndex={null}
+          <StimulusTable targetAppearance={gameAppearance} stimulusFootprint={gameAppearance === "card-face" ? CARD_FACE_STIMULUS.stimulusFootprint : "seat"} targetSize={gameTargetSize} presentationVersion={gamePresentation} cardSetVersion={gameCardSet} rasterQuality={gameRasterQuality} surface="game" active={!challengeSimulation && trialStage === "stimulus"} dealing={!challengeSimulation && trialStage === "dealing"} targets={gameVisualTargets} activeTargetIndex={null}
             stimulusStartTimestamp={gameOnsetMs} stimulusEndTimestamp={gameOnsetMs === undefined ? undefined : gameOnsetMs + GAME_STIMULUS_MS} selectedTargetIndex={trialStage === "feedback" ? gameSelectedIndex : null} selectedTargetCorrect={gameSelectedIndex !== null && gameRound?.correctIndex === gameSelectedIndex} showReference referenceLabel={referenceLabel}
             referenceX={gameStimulusTemplateForMode(gameMode).referenceX} referenceY={gameStimulusTemplateForMode(gameMode).referenceY} referenceTag="参考牌" refreshRateHz={displayRefreshRateHz ?? 60}
-            modulationDepth={1}
+            modulationDepth={CARD_FACE_STIMULUS.modulationDepth} fixationMode={CARD_FACE_STIMULUS.fixationMode}
             onFrameStats={onGameFrameStats} onDealComplete={resolveDealComplete}
             onGeometryChange={snapshot => { gameGeometryRef.current = snapshot; }}
             onFirstFrame={timestamp => gameFrameStartRef.current?.(timestamp)}

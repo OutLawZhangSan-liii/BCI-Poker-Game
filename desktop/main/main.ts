@@ -1,8 +1,9 @@
 import { app, BrowserWindow, ipcMain, Menu, shell } from "electron";
+import { installDrivingStimuli } from "./drivingStimuli.js";
 import { disableWindowTransitions } from "./windowTransitions.js";
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { GatewaySidecar } from "./sidecar.js";
 import { IPC } from "./types.js";
 import { validateWindowAppearance } from "./windowAppearance.js";
@@ -96,6 +97,8 @@ function createWindow(): BrowserWindow {
     mainWindow = null;
   });
   const developmentUrl = app.isPackaged ? undefined : process.env.VITE_DEV_SERVER_URL;
+  installDrivingStimuli(window, developmentUrl ? new URL("driving-target.html", developmentUrl).href :
+    pathToFileURL(path.join(projectRoot, "dist-renderer", "driving-target.html")).href);
   if (developmentUrl) void window.loadURL(developmentUrl);
   else void window.loadFile(path.join(projectRoot, "dist-renderer", "index.html"));
   return window;
@@ -176,74 +179,47 @@ async function runRendererSmokeTest(window: BrowserWindow): Promise<void> {
     await new Promise<void>((resolve) => window.webContents.once("did-finish-load", () => resolve()));
   }
   const result = await window.webContents.executeJavaScript(`(async () => {
-    const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-    const button = (text) => [...document.querySelectorAll('button')].find((item) => item.textContent.includes(text));
-    await sleep(600);
-    const labViewButton = button('设备与实验');
-    if (!labViewButton) throw new Error('stage 15 navigation is missing');
-    labViewButton.click();
-    await sleep(100);
-    const connectButton = button('连接网关');
-    if (!connectButton) throw new Error('renderer did not render controls: ' + document.body.innerText);
-    connectButton.click();
-    await sleep(1200);
-    button('开始采集').click();
-    await sleep(1200);
-    const calibrationButton = button('采集下一校准样本');
-    if (!calibrationButton) throw new Error('stage 9 calibration control is missing');
-    for (let index = 0; index < 4; index += 1) {
-      while (calibrationButton.disabled) await sleep(100);
-      calibrationButton.click();
-      await sleep(500);
-      while (calibrationButton.disabled) await sleep(100);
+    const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+    for (let i = 0; i < 100 && !document.querySelector('.game-setup-status'); i++) {
+      document.querySelector('.intro-flip')?.click();
+      await sleep(100);
     }
-    const trainButton = button('训练 eTRCA');
-    if (!trainButton || trainButton.disabled) throw new Error('eTRCA training did not become available');
-    trainButton.click();
-    await sleep(2000);
-    const trialButton = button('运行一次试次');
-    if (!trialButton) throw new Error('stage 8 trial control is missing');
-    trialButton.click();
-    await sleep(8000);
-    button('停止采集').click();
-    await sleep(500);
-    const labPageText = document.body.innerText;
-    const has1000Hz = labPageText.includes('1000 Hz');
-    const modelTrained = labPageText.includes('eTRCA 已训练');
-    button('游戏牌桌').click();
-    await sleep(100);
-    const difficultOneButton = button('困难 1');
-    if (!difficultOneButton || difficultOneButton.disabled) throw new Error('stage 11 mode selector is missing');
-    difficultOneButton.click();
-    const quickGameButton = button('快速局 10 轮');
-    while (quickGameButton.disabled) await sleep(100);
-    quickGameButton.click();
-    await sleep(200);
-    const dealButton = button('开始发牌');
-    while (dealButton.disabled) await sleep(100);
-    dealButton.click();
-    await sleep(2300);
-    const canvas = document.querySelector('.stimulus-canvas');
-    const bounds = canvas.getBoundingClientRect();
-    canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: bounds.left + bounds.width * .25, clientY: bounds.top + bounds.height * .3 }));
-    await sleep(3500);
-    for (let round = 1; round < 10; round += 1) {
-      const nextButton = button('发下一轮');
-      while (nextButton.disabled) await sleep(100);
-      nextButton.click();
-      await sleep(2300);
-      canvas.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: bounds.left + bounds.width * .25, clientY: bounds.top + bounds.height * .3 }));
-      await sleep(1700);
+    const status = document.querySelector('.game-setup-status');
+    if (status?.textContent.trim() !== '等待开始' || status.querySelector('select')) {
+      throw new Error('牌桌待机提示应为「等待开始」');
     }
-    await sleep(500);
-    const values = [...document.querySelectorAll('dd')].map((item) => item.textContent);
-    const pageText = document.body.innerText;
-    const gameText = document.querySelector('.game-panel')?.innerText ?? '';
-    const quickButtonAfterGame = button('快速局 10 轮');
-    return { values, has1000Hz, modelTrained, difficultOneSelected: gameText.includes('困难 1'),
-      gameCompleted: gameText.includes('10/10'), summaryVisible: gameText.includes('本局结算') && gameText.includes('正确次数') && gameText.includes('平均识别用时'),
-      restEnforced: quickButtonAfterGame.disabled && gameText.includes('请休息'), gameText,
-      trialReady: pageText.includes('未能确定选择') || pageText.includes('识别目标') || pageText.includes('正确') || pageText.includes('选择错误'), error: document.querySelector('[role=alert]')?.textContent ?? null };
+    if (status.querySelector('button') || document.querySelector('[aria-label="识别验证"]')) {
+      throw new Error('牌桌仍有独立验证入口');
+    }
+    const promptStyle = node => {
+      const style = getComputedStyle(node);
+      return [style.fontFamily, style.fontSize, style.color, style.textAlign].join('|');
+    };
+    const tablePromptStyle = promptStyle(status);
+    const start = document.querySelector('.game-start-action button');
+    if (!start || start.disabled) throw new Error('正式游戏入口不可用');
+    start.click();
+    await sleep(100);
+    const rules = document.querySelector('.game-rules-modal');
+    if (!rules) throw new Error('无法打开游戏规则');
+    rules.querySelector('.game-modal__actions .secondary').click();
+    await sleep(100);
+    [...document.querySelectorAll('.view-nav button')].find(button => button.textContent.trim() === '公路驾驶')?.click();
+    await sleep(100);
+    const flightStatus = document.querySelector('.windway-tools .game-setup-status');
+    if (flightStatus?.textContent.trim() !== '等待开始' || promptStyle(flightStatus) !== tablePromptStyle) {
+      throw new Error('公路驾驶待机提示的文字和样式应与牌桌一致');
+    }
+    const flightStart = document.querySelector('.windway-start-action button');
+    if (flightStart?.textContent.trim() !== '开始驾驶' || !flightStart.disabled ||
+        !document.getElementById(flightStart.getAttribute('aria-describedby'))?.textContent.includes('开始采集')) {
+      throw new Error('公路驾驶应直接提供开始驾驶入口，并在按钮旁提示采集要求');
+    }
+    const settings = [...document.querySelectorAll('.windway .game-control-label')].map(element => element.textContent);
+    if (settings.join('/') !== '难度/局长' || document.querySelector('.windway-rules')?.textContent.includes('在线测试')) {
+      throw new Error('公路驾驶仍有在线测试设置或说明');
+    }
+    return { gameRulesOpened: true, sharedSetupPrompt: true, freeFlightOnly: true };
   })()`);
   console.log(`RENDERER_SMOKE_RESULT=${JSON.stringify(result)}`);
 }
@@ -333,11 +309,16 @@ app.whenReady().then(async () => {
         const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
         await sleep(6000);
         const sections = [];
-        for (const label of ['教学模式', '设备与实验', '游戏牌桌']) {
+        for (const label of ['教学模式', '公路驾驶', '游戏牌桌']) {
           const button = [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
           if (!button) throw new Error('Missing navigation: ' + label);
           button.click(); await sleep(400); sections.push(label);
         }
+        const trigger = document.querySelector('.device-controls__trigger');
+        trigger.click(); await sleep(120);
+        const devicePanel = document.querySelector('.device-controls__panel:popover-open');
+        if (!devicePanel) throw new Error('Device controls did not open');
+        devicePanel.querySelector('.device-controls__close').click();
         return { sections, gatewayStatus: await window.brainGameDesktop.getGatewayStatus(),
           preloadAvailable: !!window.brainGameDesktop,
           brokenImages: [...document.images].filter(image => !image.complete || !image.naturalWidth).length,
@@ -352,7 +333,7 @@ app.whenReady().then(async () => {
         const checks = await mainWindow.webContents.executeJavaScript(`(async () => {
           const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
           const checks = [];
-          for (const label of ['游戏牌桌', '教学模式', '设备与实验']) {
+          for (const label of ['游戏牌桌', '教学模式', '公路驾驶']) {
             [...document.querySelectorAll('button')].find(item => item.textContent?.trim() === label).click();
             await sleep(160);
             const header = document.querySelector('.app-header');
@@ -360,6 +341,9 @@ app.whenReady().then(async () => {
             const nav = header.querySelector('.view-nav');
             const status = header.querySelector('.app-header__status');
             const icon = header.querySelector('.app-header__icon');
+            const iconImage = new Image();
+            iconImage.src = icon.querySelector('image').href.baseVal;
+            await iconImage.decode();
             const wordmark = header.querySelector('.brand-wordmark');
             const rect = element => { const r = element.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }; };
             const h = rect(header), i = rect(identity), n = rect(nav), s = rect(status);
@@ -368,11 +352,11 @@ app.whenReady().then(async () => {
             const wordmarkBounds = rect(wordmark);
             const wordmarkVisible = getComputedStyle(wordmark).maskImage.includes('mashanzheng-wordmark.svg') &&
               wordmarkBounds.top >= h.top && wordmarkBounds.bottom <= h.bottom && wordmarkBounds.right <= n.left;
-            const valid = noOverlap && wordmarkVisible && Math.abs(h.top) <= 1 && icon.complete && icon.naturalWidth > 0 &&
+            const valid = noOverlap && wordmarkVisible && Math.abs(h.top) <= 1 && iconImage.naturalWidth > 0 && rect(icon).right > rect(icon).left &&
               getComputedStyle(header).webkitAppRegion === 'drag' && getComputedStyle(nav).webkitAppRegion === 'no-drag' &&
               document.documentElement.scrollWidth <= innerWidth + 1;
             checks.push({ page: label, valid, noOverlap, header: h, identity: i, nav: n, status: s, safeRight,
-              title: header.querySelector('h1').textContent, wordmarkVisible, wordmarkBounds, iconWidth: icon.naturalWidth,
+              title: header.querySelector('h1').textContent, wordmarkVisible, wordmarkBounds, iconWidth: iconImage.naturalWidth,
               viewport: [innerWidth, innerHeight] });
           }
           return checks;
@@ -407,6 +391,7 @@ app.whenReady().then(async () => {
       await runRendererSmokeTest(mainWindow);
     } catch (error) {
       console.error("RENDERER_SMOKE_FAILED", error);
+      process.exitCode = 1;
     } finally {
       app.quit();
     }

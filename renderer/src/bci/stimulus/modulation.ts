@@ -9,6 +9,12 @@ export const GAME_MODULATION_DEPTH: Record<GameModulationIntensity, number> = {
 
 export const STIMULUS_MEAN_LEVEL = 131;
 
+/** Visual stimulus used by the current card table and the principle demonstration. */
+export const CARD_FACE_STIMULUS = {
+  targetAppearance: "card-face", stimulusFootprint: "card", fixationMode: "fixed", modulationDepth: 1,
+} as const;
+export const CARD_INITIAL_PHASE_RAD = Math.PI / 2;
+
 export const CARD_FACE_BRIGHTNESS_VERSION = "black-overlay-linear-rgb-v2";
 export const CARD_FACE_BRIGHTNESS_RANGE = { minimum: 0.05, maximum: 1 } as const;
 

@@ -1,4 +1,11 @@
 import { WARM_PAPER } from "../theme/presentation";
+export interface PlotDomain {
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+}
+
 export interface PlotBounds { left: number; right: number; top: number; bottom: number; yTickWidth?: number; yLabelWidth?: number }
 
 // Both principle-demo figures reserve the same left axis and right colorbar gutter.
@@ -18,6 +25,42 @@ export function formatSpectrumTick(value: number) {
   const magnitude = Math.abs(value);
   return magnitude !== 0 && (magnitude < .01 || magnitude >= 10000) ? value.toExponential(1) : value.toFixed(magnitude < 1 ? 2 : 1);
 }
+export function formatZoomTick(value: number, step: number) {
+  if (Math.abs(value) >= 10000 || step < 1e-4) return value.toExponential(3);
+  return value.toFixed(Math.max(0, Math.min(5, 1 - Math.floor(Math.log10(step)))));
+}
+
+export function drawZoomTicks(context: CanvasRenderingContext2D, plot: PlotBounds,
+  min: number, max: number, axis: "x" | "y", gridColor: string = WARM_PAPER.border) {
+  const divisions = 4;
+  context.save();
+  context.font = plotFont(context, 12);
+  context.textBaseline = "middle";
+  context.strokeStyle = gridColor;
+  context.fillStyle = "#353535";
+  context.lineWidth = 1;
+  for (let i = 0; i <= divisions; i++) {
+    const fraction = i / divisions;
+    const x = plot.left + fraction * (plot.right - plot.left);
+    const y = plot.bottom - fraction * (plot.bottom - plot.top);
+    const label = formatZoomTick(min + fraction * (max - min), (max - min) / divisions);
+    context.beginPath();
+    if (axis === "x") {
+      context.moveTo(x, plot.top);
+      context.lineTo(x, plot.bottom);
+      context.textAlign = i === 0 ? "left" : i === divisions ? "right" : "center";
+      context.fillText(label, x, plot.bottom + 14);
+    } else {
+      context.moveTo(plot.left, y);
+      context.lineTo(plot.right, y);
+      context.textAlign = "right";
+      context.fillText(label, plot.left - 8, y);
+    }
+    context.stroke();
+  }
+  context.restore();
+}
+
 export const plotReferenceFrequencies = (frequencies: readonly number[]) => [...new Set(frequencies)]
   .filter(f => Number.isFinite(f) && f >= 0 && f <= 64).sort((a,b)=>a-b);
 
@@ -54,7 +97,7 @@ export function drawFrequencyTicks(context: CanvasRenderingContext2D, plot: Plot
 }
 
 // Canvas presentation only; sample values and spectrum calculations stay unchanged.
-export function drawPlotAxes(context: CanvasRenderingContext2D, plot: PlotBounds, width: number, height: number, xLabel: string, yLabel: string) {
+export function drawPlotAxes(context: CanvasRenderingContext2D, plot: PlotBounds, width: number, height: number, xLabel: string, yLabel: string, domain?: PlotDomain) {
   context.save();
   context.setLineDash([]);
   context.strokeStyle = "#353535";
@@ -67,6 +110,7 @@ export function drawPlotAxes(context: CanvasRenderingContext2D, plot: PlotBounds
   context.fillText(xLabel, (plot.left + plot.right) / 2, height - 12);
   if (context.canvas.closest(".principle-demo-analysis")) {
     context.canvas.dataset.plotBounds = JSON.stringify(plot);
+    if (domain) context.canvas.dataset.plotDomain = JSON.stringify(domain);
     context.canvas.dataset.xLabelAnchor = String((plot.left + plot.right) / 2);
   }
   const labelX = context.canvas.closest(".principle-demo-analysis") ? 20 : context.canvas.closest(".shell--teaching-observe")

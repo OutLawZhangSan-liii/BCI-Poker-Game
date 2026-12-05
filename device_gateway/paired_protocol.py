@@ -7,49 +7,24 @@ import uuid
 from collections import deque
 
 import numpy as np
-from scipy import signal
 from .analysis_leads import ANALYSIS_LEADS, analysis_channel_indices
-from .paired_filters import design
-from .session_writer import atomic_write_json
-from .ssvep_scores import cca_scores, train_trca, trca_scores
+from .paired_filters import zero_phase_cascades, zero_phase_window
+from .ssvep_scores import cca_scores
 
-VERSION = "paired-trig-6-32-v1"
+VERSION = "card-trig-zero-phase-v2"
+MULTI_VERSION = "card-trig-multiwindow-v3"
+WINDOW_SECONDS = (1., 1.25, 1.5, 1.75, 2.)
+MAIN_SCORE_KEY = "main_zero_phase"
 FREQUENCIES = {2: [12, 15], 4: [8, 10, 12, 15]}
-OFFSETS = {"main": .2, "control": .14}
 
 
 def sample(seconds, fs):
     return int(np.floor(seconds * fs + .5))
 
 
-def filtered(raw, filters):
-    notch, broad, harmonic = filters
-    clean = signal.sosfilt(notch, raw - raw[0], axis=0)
-    return [signal.sosfilt(band, clean, axis=0) for band in (broad, harmonic)]
-
-
-def epochs(raw, fs, filters):
-    # raw begins exactly 0.2 s before TRIG. Warm up before stimulation.
-    trigger = sample(.2, fs)
-    continuous = filtered(raw, filters)
-    for name, offset in OFFSETS.items():
-        start = trigger + sample(offset, fs)
-        end = start + sample(2, fs)
-        margin = sample(.2, fs)
-        segment = raw[start-margin:end+margin]
-        for method, banks in (("filter_first", [b[start:end] for b in continuous]),
-                              ("cut_first", [b[margin:margin+end-start] for b in filtered(segment, filters)])):
-            yield name + "_" + method, banks
-
-
-def scores(banks, fs, count, model=None):
-    if np.any(np.ptp(banks[0], axis=0) < 1e-6):
-        raise ValueError("有效窗中存在平直导联")
+def scores(banks, fs, count):
     first, second = [np.array(cca_scores(b, fs, FREQUENCIES[count], harmonics=2)) for b in banks]
-    output = {"FBCCA": (first + 2**-1.25 * second).tolist()}
-    if model is not None:
-        output["eTRCA"] = trca_scores(banks[0], model, ensemble=True)
-    return output
+    return {"FBCCA": (first + 2**-1.25 * second).tolist()}
 
 
 def game_choice(values):
@@ -62,17 +37,36 @@ def game_choice(values):
     return int(np.argmax(positive))
 
 
+def early_target(values):
+    """FBCCA scores are weighted squared correlations, not probabilities."""
+    values = np.asarray(values)
+    if not np.isfinite(values).all() or np.any(values < 0):
+        return None
+    first, second = np.sort(values)[-2:][::-1]
+    share = .65 if len(values) == 2 else .42
+    if first < .60 or first < share * values.sum() or first - second < .30 * first:
+        return None
+    return int(np.argmax(values))
+
+
+def confirmed_target(previous, current, final):
+    if final:
+        return game_choice(current)
+    if previous is None:
+        return None
+    choice = early_target(current)
+    return choice if choice == early_target(previous) else None
+
+
 class PairedSession:
     def __init__(self, writer, properties):
         self.writer = writer
         self.fs = properties.sample_rate_hz
         self.indices = analysis_channel_indices(properties.lead_names)
-        self.filters = design(self.fs)
+        self.filters = zero_phase_cascades(self.fs)
         self.parts = deque()
         self.condition = threading.Condition()
         self.pending = {}
-        self.models = {}
-        self.training = {}
         self.dir = writer.directory / "paired"
         self.dir.mkdir(exist_ok=True)
 
@@ -95,84 +89,55 @@ class PairedSession:
             def available():
                 return self.parts and self.parts[-1][0]+len(self.parts[-1][1]) >= end
             if not self.condition.wait_for(available, timeout=3.8) or self.parts[0][0] > start:
-                raise ValueError("TRIG 前预热或识别窗样本不完整，请重做本轮")
+                raise ValueError("含左右留边的 EEG 片段不完整，请重做本轮")
             raw = np.concatenate([x[max(0,start-i):min(len(x),end-i)] for i,x in self.parts if i<end and i+len(x)>start])
         if len(raw) != end-start:
             raise ValueError("试次采样不连续")
         return raw
 
-    def capture(self, trial, onset, count, cue, role, training_id, model_id, appearance):
+    def capture(self, trial, onset, count, cue, role, appearance, protocol=VERSION):
         margin = sample(.2, self.fs)
         start = onset - margin
-        stop = onset + margin + sample(2, self.fs)
-        raw = self.read_window(start, stop)
-        models = self.load_model(model_id, count, appearance) if model_id else {}
-        banks = [b[2*margin:] for b in filtered(raw, self.filters)]
-        online = scores(banks, self.fs, count, models.get("main_filter_first"))
-        self.pending.clear()  # A cancelled, uncommitted capture is never training evidence.
-        self.pending[trial] = (onset, count, cue, role, training_id, model_id, appearance, online, time.monotonic_ns())
+        window_start = onset + margin
+        looks = []
+        previous = None
+        for seconds in WINDOW_SECONDS if protocol == MULTI_VERSION else (2.,):
+            window_end = window_start + sample(seconds, self.fs)
+            end = window_end + margin
+            raw = self.read_window(start, end)
+            banks = zero_phase_window(raw, self.filters, window_start - start, window_end - window_start)
+            online = scores(banks, self.fs, count)
+            values = online["FBCCA"]
+            if protocol == VERSION:
+                choice = game_choice(values)
+                break
+            choice = confirmed_target(previous, values, final=seconds == WINDOW_SECONDS[-1])
+            looks.append(dict(endSample=window_end, availableEnd=end, scores=values))
+            if choice is not None:
+                break
+            previous = values
+        record = dict(protocol=protocol, appearance=appearance, trialId=trial, trigger=onset,
+                      rawStart=start, rawEnd=end, windows={"main": [window_start, window_end]},
+                      sampleRate=self.fs, leads=ANALYSIS_LEADS, frequencies=FREQUENCIES[count],
+                      phaseRad=np.pi/2, decisionMonotonicNs=time.monotonic_ns(), label=cue, role=role,
+                      scores={MAIN_SCORE_KEY: online}, onlineScores=online,
+                      gameChoices={"FBCCA": choice})
+        if protocol == MULTI_VERSION:
+            record.update(looks=looks, windowEndMs=(window_end-onset)*1000/self.fs)
+        self.pending.clear()  # Discard a previously cancelled capture.
+        self.pending[trial] = (record, {"raw": raw, MAIN_SCORE_KEY: banks[0]})
         return online
 
     def commit(self, trial):
-        onset,count,cue,role,training_id,model_id,appearance,online,decided_ns = self.pending[trial]
-        margin = sample(.2,self.fs)
-        start = onset-margin
-        end = onset+2*margin+sample(2,self.fs)
-        raw = self.read_window(start,end)
+        record, archive = self.pending[trial]
         path = self.dir / (trial + ".npz")
         if path.exists():
             raise ValueError("重复试次")
-        models = self.load_model(model_id, count, appearance) if model_id else {}
-        if role == "training" and model_id:
-            raise ValueError("训练试次不能同时作测试")
-        results, archive = {}, {"raw":raw}
-        for key, banks in epochs(raw,self.fs,self.filters):
-            results[key] = scores(banks,self.fs,count,models.get(key))
-            archive[key] = banks[0]
-        record = dict(protocol=VERSION, appearance=appearance, trialId=trial, trigger=onset, rawStart=start, rawEnd=end,
-                      sampleRate=self.fs, leads=ANALYSIS_LEADS, frequencies=FREQUENCIES[count],
-                      phaseRad=np.pi/2, decisionMonotonicNs=decided_ns, onlineScores=online, label=cue, role=role, trainingId=training_id, modelId=model_id,
-                      windows={k:[onset+sample(v,self.fs),onset+sample(v,self.fs)+sample(2,self.fs)] for k,v in OFFSETS.items()},
-                      scores=results, gameChoices={name:game_choice(values) for name,values in online.items()})
         with path.with_suffix(".tmp").open("wb") as f:
             np.savez_compressed(f,meta=json.dumps(record),**archive)
         os.replace(path.with_suffix(".tmp"),path)
         self.writer.write_decision(dict(record, committed=True))
-        if role == "training":
-            self.training.setdefault(training_id,[]).append(trial)
         del self.pending[trial]
-
-    def fit(self, training_id, count, appearance):
-        ids = self.training.get(training_id, [])
-        data, labels = {}, []
-        for trial in ids:
-            with np.load(self.dir/(trial+".npz"),allow_pickle=False) as f:
-                meta=json.loads(str(f["meta"]))
-                if meta["frequencies"] != FREQUENCIES[count] or meta["appearance"] != appearance:
-                    raise ValueError("训练目标配置不一致")
-                labels.append(meta["label"])
-                for key in meta["scores"]:
-                    data.setdefault(key,[]).append(f[key])
-        if any(labels.count(i) != 60//count for i in range(count)):
-            raise ValueError("训练需完成 60 个均衡试次")
-        models={k:train_trca(x,labels,count) for k,x in data.items()}
-        payload=dict(protocol=VERSION, appearance=appearance, fs=self.fs, frequencies=FREQUENCIES[count], leads=ANALYSIS_LEADS,
-                     trials=ids, models={k:dict(filters=m["filters"].tolist(),templates=np.asarray(m["templates"]).tolist()) for k,m in models.items()})
-        atomic_write_json(self.dir/(training_id+".model.json"),payload)
-        model_id = self.writer.session_id+"/"+training_id
-        self.models[(model_id,count,appearance)] = models
-        return model_id
-
-    def load_model(self, model_id, count, appearance):
-        key=(model_id,count,appearance)
-        if key not in self.models:
-            session_id, training_id = [str(uuid.UUID(p)) for p in model_id.split("/")]
-            path=self.writer.directory.parent/session_id/"paired"/(training_id+".model.json")
-            data=json.loads(path.read_text("utf8"))
-            if data["appearance"] != appearance or (data["protocol"],data["fs"],data["frequencies"],tuple(data["leads"])) != (VERSION,self.fs,FREQUENCIES[count],ANALYSIS_LEADS):
-                raise ValueError("模型的刺激形式、采样率、导联或目标数量不匹配")
-            self.models[key]={k:dict(filters=np.asarray(m["filters"]),templates=np.asarray(m["templates"])) for k,m in data["models"].items()}
-        return self.models[key]
 
 
 def handle(controller, command, message):
@@ -190,13 +155,13 @@ def handle(controller, command, message):
     appearance=message.get("appearance","card-face")
     if appearance not in ("card-face","card","solid"):
         raise ValueError("未知刺激形式")
-    model=message.get("modelId") or None
-    if command=="paired_prepare":
-        if model:
-            session.load_model(model,count,appearance)
-        return {"protocol":VERSION}
-    if command=="paired_fit":
-        return {"modelId":session.fit(str(uuid.UUID(message["trainingId"])),count,appearance)}
+    if message.get("modelId"):
+        raise ValueError("当前牌桌仅支持 FBCCA")
+    if command == "paired_prepare":
+        protocol = message.get("pairedProtocol", VERSION)
+        if protocol not in (MULTI_VERSION, VERSION):
+            raise ValueError("不支持的牌桌协议")
+        return {"protocol": protocol}
     trial=str(uuid.UUID(message["trialId"]))
     if command=="paired_commit":
         session.commit(trial)
@@ -205,12 +170,13 @@ def handle(controller, command, message):
         raise ValueError("未知识别命令")
     cue=message["label"]
     role=message["role"]
-    if role not in ("training","test","game") or type(cue) is not int or not 0 <= cue < count:
+    if role not in ("test", "game") or type(cue) is not int or not 0 <= cue < count:
         raise ValueError("无效试次标签")
-    training_id=str(uuid.UUID(message["trainingId"])) if role=="training" else None
     if not controller.paired_onset or controller.paired_onset[0]!=trial:
         raise ValueError("缺少本轮硬件 TRIG")
-    onset=controller.paired_onset[1]
+    _, onset, protocol = controller.paired_onset
     controller.paired_onset=None
-    values = session.capture(trial,onset,count,cue,role,training_id,model,appearance)
-    return {"scores": values, "choices": {name:game_choice(vector) for name,vector in values.items()}}
+    values = session.capture(trial, onset, count, cue, role, appearance, protocol)
+    record, _ = session.pending[trial]
+    return {"scores": values, "choices": record["gameChoices"],
+            **({"windowEndMs": record["windowEndMs"]} if protocol == MULTI_VERSION else {})}

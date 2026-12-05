@@ -1,0 +1,37 @@
+{
+  "product": "神工 · 神游",
+  "version": "2.0.0",
+  "releaseLabel": "V2.0",
+  "platform": "win32-x64",
+  "packagedAt": "2026-12-05T14:02:33.414Z",
+  "electron": "37.10.3",
+  "pythonGateway": "bundled, onedir",
+  "signed": false,
+  "files": [
+    {
+      "name": "Shengong-Shenyou-Setup-V2.0-x64.exe",
+      "bytes": 320535450,
+      "sha256": "289e4986feb24959e6f535f9a9e20e85327ff05ac7e99aee3bdd213daea3baca"
+    },
+    {
+      "name": "win-unpacked/ShengongShenyou.exe",
+      "bytes": 204522496,
+      "sha256": "34b996906eda894286ca0d23cf1a5c32a5b3865da4eafbd525cce5c4927c36ba"
+    },
+    {
+      "name": "win-unpacked/resources/app.asar",
+      "bytes": 258286704,
+      "sha256": "18bd8def7a3b282c1c4fd7fec0ed53ff93a340754e93f063638e2ab325e2fbe7"
+    },
+    {
+      "name": "win-unpacked/resources/app-icon.ico",
+      "bytes": 19665,
+      "sha256": "6d24772c7855b5d9a3d1109354a542af9b34d275798dbdc7df3b74b434d8269f"
+    },
+    {
+      "name": "win-unpacked/resources/device_gateway/device_gateway.exe",
+      "bytes": 9020162,
+      "sha256": "02b8717bffc701a43775f98ecc9f30dc026c623138d98b72ccab430be4c14411"
+    }
+  ]
+}

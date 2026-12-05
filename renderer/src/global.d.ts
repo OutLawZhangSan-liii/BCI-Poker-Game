@@ -1,8 +1,13 @@
+type DOMRectLike = { x: number; y: number; width: number; height: number };
 type GatewayStatus = "starting" | "ready" | "faulted" | "stopping" | "stopped";
 
 interface Window {
   brainGameDesktop: {
     readonly challengeSmokeEnabled: boolean;
+    startDrivingStimuli(id: string, bounds: DOMRectLike[], frequencies: number[], levels: number[]): Promise<{ epoch: number; firstFrame: number }>;
+    moveDrivingStimuli(id: string, bounds: DOMRectLike[]): void;
+    stopDrivingStimuli(id: string): void;
+    onDrivingStimulusError(listener: (id: string, reason: string) => void): () => void;
     setWindowAppearance(appearance: { color: string; symbolColor: string }): Promise<void>;
     getGatewayStatus(): Promise<GatewayStatus>;
     getGatewayConnection(): Promise<{ url: string; token: string; protocolVersion: number } | null>;

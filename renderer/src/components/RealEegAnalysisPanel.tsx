@@ -1,4 +1,5 @@
 import { InlineAnalysisDetails } from "./InlineAnalysisDetails";
+import { ThemedDropdown } from "./ThemedDropdown";
 import { DEFAULT_DISPLAY_LEAD } from "../bci/signal/leads";
 import { ReusableSpectrum } from "../teaching/reusableSpectrum";
 import { RealSpectrogram } from "./RealSpectrogram";
@@ -134,6 +135,10 @@ function drawSpectrum(canvas: HTMLCanvasElement, spectrum: ReturnType<typeof com
   context.stroke(); context.restore();
 }
 
+function ChartParameters({ children }: { children: ReactNode }) {
+  return <div className="real-chart-parameters"><strong>图表参数</strong>{children}</div>;
+}
+
 function Chart({ snapshot, spectrum, samples, spectralSnapshot = snapshot, singleChart = false, channelControl, streamKey = "" }: { spectralSnapshot?: RealEegSnapshot; streamKey?: string; singleChart?: boolean; channelControl?: ReactNode; snapshot: RealEegSnapshot; spectrum: ReturnType<typeof computeRealEegSpectrum>; samples: Float32Array }) {
   const waveformRef = useRef<HTMLCanvasElement | null>(null);
   const spectrumRef = useRef<HTMLCanvasElement | null>(null);
@@ -199,19 +204,34 @@ function Chart({ snapshot, spectrum, samples, spectralSnapshot = snapshot, singl
     document.addEventListener("visibilitychange", onVisibility);
     return () => { observer?.disconnect(); window.removeEventListener("resize", onResize); document.removeEventListener("visibilitychange", onVisibility); if (frameRef.current !== null) cancelAnimationFrame(frameRef.current); frameRef.current = null; };
   }, [singleChart]);
-  const waveformMaximum = useMemo(() => samples.reduce((value, sample) => Math.max(value, Math.abs(sample)), 0), [samples]);
+
   const waveform = <article className="sim-analysis-chart-card real-chart-waveform"><div className="sim-analysis-chart-heading"><h4>时域波形</h4></div>
       <canvas ref={waveformRef} className="sim-analysis-chart" aria-label="实时网关 EEG 时域波形" />
-      <details className="chart-explanation"><summary>图表说明</summary><small>{processingDescription(snapshot)} · 单位 {EEG_SAMPLE_UNIT}、未重参考 · 自动范围 ±{(waveformMaximum > 0 ? Math.max(1e-12, waveformMaximum * 1.1) : 1).toPrecision(3)} {EEG_SAMPLE_UNIT}</small></details>
+      <ChartParameters>
+        <span>窗长 {REAL_EEG_WINDOW_SECONDS} s</span>
+        <span>{processingDescription(snapshot)}</span>
+        <span>未重参考</span>
+
+      </ChartParameters>
     </article>;
   const spectrumChart = <article className="sim-analysis-chart-card real-chart-spectrum"><div className="sim-analysis-chart-heading"><h4>功率谱密度（PSD）</h4></div>
       <div className="real-eeg-chart-slot"><canvas ref={spectrumRef} className="sim-analysis-chart" aria-label="实时网关 EEG 功率谱密度" /></div>
-      <details className="chart-explanation"><summary>图表说明</summary><small>{processingDescription(snapshot)}；与时域使用同一窗口，去均值、周期 Hann 窗 · 自动范围 0–{spectrum && snapshot.sampleRateHz ? Math.max(1e-12, spectrumVisibleMaximum(spectrum, snapshot.sampleRateHz) * 1.1).toPrecision(3) : "—"}</small></details>
+      <ChartParameters>
+        <span>窗长 {REAL_EEG_WINDOW_SECONDS} s</span>
+        <span>去均值</span>
+        <span>周期 Hann 窗</span>
+        <span>{processingDescription(snapshot)}</span>
+
+      </ChartParameters>
     </article>;
   return singleChart ? <SignalViewer waveform={waveform} spectrum={spectrumChart} channelControl={channelControl} /> : <div className="sim-analysis-charts real-eeg-analysis-charts real-eeg-three-charts">
     <article className="sim-analysis-chart-card real-chart-spectrogram"><div className="sim-analysis-chart-heading"><h4>时频图（Spectrogram）</h4></div>
       <canvas ref={spectrogramRef} className="sim-analysis-chart" aria-label="实时 EEG 时频图，时间秒，频率赫兹，功率分贝" />
-      <details className="chart-explanation"><summary>图表说明</summary><small>复用当前通道的窗口 PSD，显示最近约 30 秒；颜色为 10·log10(PSD / 1 {EEG_PSD_UNIT})，固定 −60～60 dB。谱列间保持最近可用窗口颜色；数据中断后重新积累。</small></details>
+      <ChartParameters>
+        <span>历史窗 ≈30 s</span>
+        <span>PSD 窗 {REAL_EEG_WINDOW_SECONDS} s</span>
+        <span>色阶 −60～60 dB（参考 1 {EEG_PSD_UNIT}）</span>
+      </ChartParameters>
     </article>{waveform}{spectrumChart}</div>;
 }
 
@@ -329,7 +349,12 @@ export function RealEegAnalysisPanel({ active = true, visible = active, activeSe
   const pauseOrResume = () => { if (observing) { userPausedRef.current = true; acceptingRef.current = false; generationRef.current += 1; streamRef.current.pause(); setObserving(false); } else { userPausedRef.current = false; streamRef.current.resume(); setObserving(true); } if (!compact && userPausedRef.current) setSnapshot(previous => ({ ...previous, state: "paused" })); else setSnapshot(readSnapshot()); };
   const onChannelChange = (value: number) => { if (value === selectedIndex) return; channelSelectionRef.current.initialized = true; channelSelectionRef.current.name = normalizedNames[value] ?? null; setSelectedIndex(value); };
   const noPreferredChannel = normalizedNames.length > 0 && preferredIndex < 0;
-  const channelControl = <label className="real-eeg-channel-selector"><span>通道选择</span><select aria-label="观察通道" value={selectedIndex} onChange={(event) => onChannelChange(Number(event.target.value))} disabled={!normalizedNames.length}>{normalizedNames.map((name, index) => <option key={`${index}-${name}`} value={index}>{index} · {name}</option>)}</select></label>;
+  const selectedLead = normalizedNames[selectedIndex];
+  const channelControl = <ThemedDropdown theme="dark" layout="grid" className="teaching-dropdown real-eeg-channel-selector"
+    label="通道选择" ariaLabel="观察通道" menuLabel="脑电通道" value={String(selectedIndex)}
+    displayValue={selectedLead ? `${selectedIndex} · ${selectedLead}` : "—"}
+    options={normalizedNames.map((name, index) => ({ value: String(index), label: name, prefix: String(index) }))}
+    disabled={!normalizedNames.length} onChange={value => onChannelChange(Number(value))} />;
   const filterInfo = metadataError ? null : observationFilterInfo(properties?.sample_rate_hz ?? NaN);
   const filterControls = <div className="real-eeg-filter-controls">
     <div className="real-eeg-filter-switch" role="group" aria-label="观察信号处理">
@@ -358,9 +383,6 @@ export function RealEegAnalysisPanel({ active = true, visible = active, activeSe
       <span>采样率 <strong>{snapshot.sampleRateHz ?? properties?.sample_rate_hz ?? "—"} Hz</strong></span>
       <span>窗口 <strong>{REAL_EEG_WINDOW_SECONDS} s</strong></span><span>FFT <strong>{snapshot.fftLength || "—"} 点</strong></span>
       <span>间隔 <strong>{snapshot.sampleRateHz && snapshot.fftLength ? (snapshot.sampleRateHz / snapshot.fftLength).toFixed(3) : "—"} Hz</strong></span>
-      <span>样本 <strong>{Math.min(snapshot.sampleCount,snapshot.windowSamples||snapshot.sampleCount)}/{snapshot.windowSamples||"—"}</strong></span>
-      <span>序号 <strong>{snapshot.windowStartSample===null?"—":`${snapshot.windowStartSample}–${snapshot.windowEndSampleExclusive!-1n}`}</strong></span>
-      <span>数据块 <strong>{snapshot.sampleCount?"已接收":"—"}</strong></span>
       <span>峰值 <strong>{peak===null||!spectrum?"窗口未满":`${spectrum.frequenciesHz[peak].toFixed(3)} Hz · ${spectrum.powerDensity[peak].toPrecision(5)} ${EEG_PSD_UNIT}`}</strong></span>
       <span>{processingDescription(snapshot)}</span>
       {!noSession&&!metadataError&&snapshot.notice&&<span className="is-warning" role="status">{snapshot.notice}</span>}

@@ -1,0 +1,117 @@
+.themed-dropdown.teaching-dropdown .themed-dropdown__label {
+  flex: 0 0 auto; margin: 0; font-size: inherit; white-space: nowrap;
+}
+html[data-presentation] .teaching-dropdown.themed-dropdown .themed-dropdown__trigger {
+  width: auto; min-width: 7em; min-height: 36px; padding: 5px 9px;
+  border: 1px solid var(--color-border); border-radius: 8px; background: var(--theme-bg);
+  font: inherit; color: var(--color-ink);
+}
+html[data-presentation] .teaching-dropdown.themed-dropdown .themed-dropdown__trigger:is(:hover:enabled, [aria-expanded="true"]) {
+  border-color: var(--color-ink); background: var(--color-surface-raised);
+}
+.real-eeg-channel-selector.teaching-dropdown { font-size: var(--control-type, 14px); }
+.teaching-dropdown .themed-dropdown__chevron { flex: 0 0 16px; width: 16px; height: 16px; }
+.real-eeg-channel-selector .themed-dropdown__value { max-width: 11em; }
+.principle-demo-analysis .principle-psd-channel.themed-dropdown .themed-dropdown__trigger { min-height: 28px; min-width: 6.5em; padding: 2px 6px; }
+
+html[data-presentation] .themed-dropdown__menu.themed-dropdown__menu--grid {
+  display: grid; align-content: start; gap: 4px; padding: 7px;
+  border: 1px solid var(--color-border); border-radius: 10px; background: var(--theme-bg);
+}
+html[data-presentation] .themed-dropdown__menu--grid .themed-dropdown__option {
+  justify-content: center; min-width: 0; min-height: 36px; padding: 4px; border-radius: 6px;
+  font-size: clamp(13px, 1vw, 16px); text-align: center;
+}
+.themed-dropdown__menu--grid .themed-dropdown__option-label {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+html[data-presentation] .themed-dropdown__menu--grid .themed-dropdown__option:is(:hover, :focus-visible) {
+  background: var(--color-surface-raised);
+}
+html[data-presentation] .themed-dropdown__menu.themed-dropdown__menu--grid .themed-dropdown__option[aria-selected="true"] {
+  color: var(--theme-bg); background: var(--color-ink); font-weight: 700;
+}
+html[data-presentation] .themed-dropdown__menu.themed-dropdown__menu--grid .themed-dropdown__option .themed-dropdown__option-label {
+  color: inherit; text-decoration: none;
+}
+html[data-presentation] .themed-dropdown__menu--grid .themed-dropdown__option:focus-visible {
+  outline: 2px solid var(--color-ink); outline-offset: 1px; text-decoration: none;
+}
+html[data-presentation] .themed-dropdown__menu--grid .themed-dropdown__option[aria-selected="true"]:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--theme-bg);
+}
+
+.principle-plot-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.principle-plot-actions small, .plot-zoom-hint { color: var(--color-text-muted); font-size: 11px; }
+html[data-presentation] .principle-plot-actions .plot-zoom-reset {
+  min-height: 24px; padding: 2px 6px; border: 1px solid var(--color-border); border-radius: 5px;
+  color: var(--color-ink); font: inherit; font-size: 12px; background: var(--theme-bg);
+}
+html[data-presentation] .principle-plot-actions .plot-zoom-reset:hover {
+  background: var(--theme-accent-soft); color: var(--color-ink);
+}
+.zoomable-plot { position: relative; }
+.zoomable-plot canvas { cursor: crosshair; touch-action: none; }
+.zoomable-plot__selection {
+  position: absolute; box-sizing: border-box; pointer-events: none;
+  border: 1px dashed var(--color-ink); background: color-mix(in srgb, var(--color-ink) 13%, transparent);
+}
+
+html[data-presentation] .shell--teaching .teaching-settings-details > summary {
+  display: flex; align-items: center; gap: .65em;
+  width: fit-content; max-width: 100%; min-height: 40px;
+  list-style: none; padding: 4px 8px 4px 0;
+  border: 0; background: transparent; color: var(--color-ink);
+}
+.teaching-settings-details > summary::-webkit-details-marker { display: none; }
+.teaching-settings-details > summary::after {
+  content: ""; width: .45em; height: .45em; align-self: center;
+  border: solid currentColor; border-width: 0 1.5px 1.5px 0; transform: rotate(45deg);
+}
+.teaching-settings-details[open] > summary::after { transform: rotate(225deg); }
+.teaching-settings-details > summary[aria-disabled="true"] { cursor: default; }
+
+.shell--teaching-run .teaching-settings-details { margin-block-start: 6px; }
+.shell--teaching-run .teaching-settings {
+  --teaching-setting-type: clamp(13px, min(.86vw, 1.55vh), 20px);
+  display: grid; gap: clamp(12px, 1vw, 22px);
+  padding: clamp(12px, 1vw, 22px) 0 6px;
+}
+.teaching-settings__choices, .teaching-settings__frequencies {
+  display: flex; flex-wrap: wrap; align-items: flex-start; min-width: 0;
+}
+.teaching-settings__choices { gap: 12px clamp(20px, 2vw, 42px); }
+.teaching-settings__frequencies { gap: 8px clamp(18px, 1.8vw, 36px); }
+.teaching-settings__frequencies > label {
+  flex: 0 0 auto; min-height: 36px; gap: 7px;
+  font-size: var(--teaching-setting-type);
+}
+.teaching-settings__frequencies > label > input {
+  width: 4em; min-height: 34px; padding: 4px 6px;
+  font-size: inherit;
+}
+
+.teaching-choice { min-width: 0; max-width: 100%; margin: 0; padding: 0; border: 0; }
+.teaching-choice > legend {
+  margin-bottom: 6px; padding: 0;
+  color: var(--color-text-muted); font-size: var(--teaching-setting-type);
+}
+.teaching-choice__segments {
+  display: flex; flex-wrap: wrap; gap: 4px; width: fit-content; max-width: 100%;
+  padding: 4px; border-radius: 10px; background: var(--color-surface-raised);
+}
+.teaching-settings label.teaching-choice__segment {
+  position: relative; flex: 0 0 auto; display: inline-flex; justify-content: center;
+  min-width: 44px; min-height: 36px; padding: .35em .72em; border-radius: 7px;
+  color: var(--color-ink); font-size: var(--teaching-setting-type);
+  line-height: 1.25; white-space: nowrap; cursor: pointer;
+}
+.teaching-settings .teaching-choice__segment input {
+  position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; clip-path: inset(50%);
+}
+.teaching-settings .teaching-choice__segment:has(input:checked) { background-color: var(--color-ink); color: var(--theme-bg); }
+.teaching-choice:enabled .teaching-choice__segment:hover:not(:has(input:checked)) { background-color: var(--theme-accent-soft); }
+.teaching-choice:enabled .teaching-choice__segment:hover:has(input:checked) { background-color: var(--color-primary-hover); }
+.teaching-choice__segment:has(input:focus-visible) { outline: 2px solid var(--color-ink); outline-offset: 1px; }
+.teaching-choice:disabled .teaching-choice__segments { opacity: .65; }
+.teaching-choice:disabled .teaching-choice__segment { cursor: default; }

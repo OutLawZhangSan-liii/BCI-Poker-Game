@@ -47,7 +47,7 @@ export function ChallengeEntry({ busy, error, active, canResume, onRankings, onR
       <h2 id="challenge-entry-title" ref={heading} tabIndex={-1}>挑战规则</h2>
       <p>简单 → 进阶，每关10轮。</p>
       <p>注视比参考牌大、且最接近参考牌的一张候选牌，完成选牌。</p>
-      <p>每轮只识别一次；错误或拒识进入下一轮，连胜归零。完成两关后参与排名。</p>
+      <p>每轮持续注视，识别到选牌就结算。答错或未识别会中断连胜，完成两关后参与排名。</p>
       {error && <p className="challenge-entry-error" role="alert">{error}</p>}
       <div className="challenge-dialog-actions"><button className="secondary" onClick={() => setRules(false)} disabled={busy}>返回</button><button onClick={() => onCreate(studentId.trim(), name.trim())} disabled={busy}>{busy ? "准备中…" : "开始挑战"}</button></div>
     </section>}
@@ -56,7 +56,7 @@ export function ChallengeEntry({ busy, error, active, canResume, onRankings, onR
 export function ChallengeMetricNote() {
   return <details className="challenge-explanation"><summary>成绩如何计算</summary>
     <p>正确率：答对轮数 ÷ 完成轮数；错误和未识别都计入总轮数。</p>
-    <p>识别用时：从开始闪烁到结果或超时，不含准备和休息。</p>
+    <p>从刺激触发到决定出牌的脑电窗结束，计为本轮用时。答对时，窗结束得越早，得分越高。未识别按最后一窗计时。</p>
     <p>连胜：连续答对的轮数；错误、未识别或换关时归零。</p>
     <p>速度榜要求正确率至少70%。成绩反映规则判断和脑电识别的综合表现。</p>
   </details>;

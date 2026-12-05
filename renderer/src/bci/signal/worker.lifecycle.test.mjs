@@ -369,7 +369,7 @@ test('game FBCCA uses exactly the visible four/six candidate frequencies', () =>
  }
 });
 
-test('full-window decisions record effective duration and reject a flat required lead',()=>{
+test('full-window decisions record effective duration and use the remaining leads when one is flat',()=>{
  const worker=startRealWorker(false);
  worker.send({type:'eeg',buffer:frame(0,960,[15])});
  const decision=worker.messages.filter(m=>m.type==='decision').at(-1).decision;
@@ -381,8 +381,9 @@ test('full-window decisions record effective duration and reject a flat required
  const flat=startRealWorker(false), encoded=frame(0,960,[15]), samples=new Float32Array(encoded,60);
  for(let n=0;n<960;n++)samples[n*4+2]=1000;
  flat.send({type:'eeg',buffer:encoded});
- const rejected=flat.messages.filter(m=>m.type==='decision').at(-1).decision;
- assert.equal(rejected.rejected,true);assert.equal(rejected.reason,'flat_channel');
+ const partial=flat.messages.filter(m=>m.type==='decision').at(-1).decision;
+ assert.equal(partial.channelQuality[2].peakToPeakUv,0);
+ assert.equal(partial.rejected,false);assert.equal(partial.candidateIndex,1);
 });
 
 test('sample gaps keep real acquisition time and cannot move post-deadline EEG into a game window',()=>{
