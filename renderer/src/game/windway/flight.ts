@@ -1,12 +1,22 @@
 export type Direction = -1 | 0 | 1;
 export type Difficulty = "easy" | "hard";
 export type WindowMode = "fixed" | "dynamic";
-export const targetHz = [12, 15] as const;
+// Keep the legacy left/right candidate indices; the third candidate confirms a hold.
+export const drivingTargets = [
+  { hz: 12, direction: -1, label: "向左换道" },
+  { hz: 15, direction: 1, label: "向右换道" },
+  { hz: 13, direction: 0, label: "中央保持" },
+] as const;
+export const targetHz = drivingTargets.map(target => target.hz);
+export function drivingDirection(candidateIndex: number | null): Direction | null {
+  return candidateIndex === null ? null : drivingTargets[candidateIndex]?.direction ?? null;
+}
 // Road markings, barriers and collision checks use the same world coordinates.
 export const corridorHalfWidth = 600;
 export const vehicleHalfWidth = 100;
 export const gateInterval = 8.5;
 export const gateTime = (index: number) => 4.3 + index * gateInterval;
+export const drivingSpeed = { min: .5, max: 1, step: .05 } as const;
 const changeSeconds = .28;
 function makeRoad(laneCount: number, rows: readonly (readonly number[])[]) {
   const laneWidth = 2 * corridorHalfWidth / laneCount;
@@ -26,14 +36,23 @@ export const roads = {
     [0, 1, 2], [1, 2, 4], [0, 3, 4], [2, 3, 4], [1, 2, 3],
   ]),
 } as const;
-export function newFlight(difficulty: Difficulty = "easy") {
+export function newFlight(difficulty: Difficulty = "easy", speedMultiplier: number = drivingSpeed.max) {
   const road = roads[difficulty];
-  return { difficulty, road, time: 0, lane: road.middleLane, lastDirection: 0 as Direction,
+  return { difficulty, road, time: 0, roadTime: 0, speedMultiplier,
+    speedChanges: [{ elapsedSeconds: 0, multiplier: speedMultiplier }],
+    lane: road.middleLane, lastDirection: 0 as Direction,
     x: 0, changeFrom: 0, changeStartedAt: -changeSeconds, bank: 0,
     passed: 0, attempts: 0, centerSeconds: 0, lastCollisionRow: -1, lastHitLanes: [] as number[],
     tail: new Float32Array(121), tailIndex: 0, maxFrameMs: 0 };
 }
 export type Flight = ReturnType<typeof newFlight>;
+export function setDrivingSpeed(f: Flight, multiplier: number) {
+  if (!Number.isFinite(multiplier) || multiplier < drivingSpeed.min || multiplier > drivingSpeed.max || multiplier === f.speedMultiplier) return;
+  f.speedMultiplier = multiplier;
+  const previous = f.speedChanges[f.speedChanges.length - 1];
+  if (previous.elapsedSeconds === f.time) previous.multiplier = multiplier;
+  else f.speedChanges.push({ elapsedSeconds: f.time, multiplier });
+}
 export function vehicleFootprint(f: Flight) {
   return { center: f.x, halfWidth: vehicleHalfWidth };
 }
@@ -44,11 +63,11 @@ export function carCenterAt(f: Flight, progress: number) {
   const ease = progress * progress * (3 - 2 * progress);
   return f.changeFrom + (f.road.laneCenter(f.lane) - f.changeFrom) * ease;
 }
-export function stepFlight(f: Flight, dt: number, direction: Direction, limit: number) {
+export function stepFlight(f: Flight, dt: number, direction: Direction | null, limit: number) {
   const { laneCount, laneCenter, laneWidth, blockedLanes, barrierHalfWidth } = f.road;
-  const remaining = limit ? gateTime(limit - 1) - f.time : dt;
+  const remaining = limit ? (gateTime(limit - 1) - f.roadTime) / f.speedMultiplier : dt;
   const step = Math.min(dt, Math.max(0, remaining));
-  if (direction !== 0 && direction !== f.lastDirection) {
+  if (direction != null && direction !== 0 && direction !== f.lastDirection) {
     const next = Math.max(0, Math.min(laneCount - 1, f.lane + direction));
     if (next !== f.lane) {
       f.changeFrom = f.x;
@@ -56,8 +75,9 @@ export function stepFlight(f: Flight, dt: number, direction: Direction, limit: n
       f.lane = next;
     }
   }
-  f.lastDirection = direction;
+  if (direction !== null) f.lastDirection = direction;
   f.time += step;
+  f.roadTime += step * f.speedMultiplier;
   const progress = laneChangeProgress(f, f.time);
   const travel = laneCenter(f.lane) - f.changeFrom;
   f.x = carCenterAt(f, progress);
@@ -65,7 +85,7 @@ export function stepFlight(f: Flight, dt: number, direction: Direction, limit: n
   const car = vehicleFootprint(f);
   if (Math.abs(car.center) < laneWidth / 2) f.centerSeconds += step;
 
-  if ((!limit || f.attempts < limit) && f.time + 1e-8 >= gateTime(f.attempts)) {
+  if ((!limit || f.attempts < limit) && f.roadTime + 1e-8 >= gateTime(f.attempts)) {
     const hits = blockedLanes(f.attempts).filter(lane =>
       Math.abs(car.center - laneCenter(lane)) <= car.halfWidth + barrierHalfWidth);
     if (hits.length) {

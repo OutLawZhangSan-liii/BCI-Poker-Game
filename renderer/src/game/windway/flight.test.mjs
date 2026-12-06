@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { loadSignalModule } from "../../../../tools/signal-module-harness.mjs";
-import { newFlight, stepFlight, carCenterAt, laneChangeProgress, gateInterval, gateTime, roads, vehicleFootprint, newMarkers, observeCommand, markGaze, clearMarkerContext } from "./flight.ts";
+import { drivingDirection, newFlight, setDrivingSpeed, stepFlight, targetHz, carCenterAt, laneChangeProgress, gateInterval, gateTime, roads, vehicleFootprint, newMarkers, observeCommand, markGaze, clearMarkerContext } from "./flight.ts";
 import { FlightTriggerAlignment } from "./triggerAlignment.ts";
 const { WindwayDecoder, chebyshevSections } = loadSignalModule(fileURLToPath(new URL("./decoder.ts", import.meta.url))).exports;
 test("flight decoding starts at an in-packet TRIG and preserves packet timing", () => {
@@ -51,6 +51,39 @@ function drive(f, seconds, direction = 0, limit = 0) {
   return done;
 }
 
+test("car speed scales barrier arrivals and preserves lane-change and dwell timing", () => {
+  for (const speed of [.5, .75, 1]) {
+    const f = newFlight("easy", speed);
+    drive(f, 1);
+    assert.ok(Math.abs(f.centerSeconds - 1) < 1e-8);
+    drive(f, .3, -1);
+    assert.equal(f.x, f.road.laneCenter(0));
+    while (f.roadTime + speed / 120 < gateTime(0) - 1e-8) stepFlight(f, 1/120, null, 2);
+    assert.equal(f.attempts, 0);
+    stepFlight(f, 1/120, null, 2);
+    assert.equal(f.passed, 1);
+    assert.ok(Math.abs(f.time - gateTime(0) / speed) <= 1/120);
+    assert.equal(drive(f, 20, 0, 2), true);
+    assert.equal(f.lastCollisionRow, 1);
+    assert.ok(Math.abs(f.time - gateTime(1) / speed) < 1e-8);
+  }
+});
+
+test("speed changes preserve road position and use only the new speed for the remaining distance", () => {
+  const f = newFlight();
+  drive(f, 2);
+  setDrivingSpeed(f, .75);
+  setDrivingSpeed(f, .5);
+  assert.equal(f.speedChanges.length, 2);
+  assert.ok(Math.abs(f.roadTime - 2) < 1e-8);
+  assert.equal(drive(f, 4.5, 0, 1), false);
+  setDrivingSpeed(f, 1);
+  assert.equal(drive(f, .1, 0, 1), true);
+  assert.ok(Math.abs(f.time - 6.55) < 1e-8);
+  assert.ok(Math.abs(f.centerSeconds - f.time) < 1e-8);
+  assert.ok(Math.abs(f.roadTime - gateTime(0)) < 1e-8);
+});
+
 test("substep display positions advance between physics ticks without changing collision state", () => {
   const f = newFlight("hard");
   const tick = 1 / 120;
@@ -62,6 +95,22 @@ test("substep display positions advance between physics ticks without changing c
   assert.equal(vehicleFootprint(f).center, center);
   stepFlight(f, tick, 1, 0);
   assert.equal(vehicleFootprint(f).center, next);
+});
+
+test("a confirmed 13 Hz hold rearms same-side steering, a rejected window does not", () => {
+  const f = newFlight("hard");
+  const vote = (hz) => drive(f, 1, drivingDirection(hz === null ? null : targetHz.indexOf(hz)));
+  vote(12);
+  assert.equal(f.lane, 1);
+  vote(null);
+  vote(12);
+  assert.equal(f.lane, 1);
+  vote(13);
+  assert.equal(f.lane, 1);
+  vote(12);
+  assert.equal(f.lane, 0);
+  vote(15);
+  assert.equal(f.lane, 1);
 });
 
 test("each new direction changes one lane, neutral rearms, and the two edges stop the car", () => {
@@ -111,7 +160,7 @@ test("each lane scores against the visible barriers exactly once per row in both
     const road = roads[difficulty];
     for (let lane = 0; lane < road.laneCount; lane++) {
       const f = newFlight(difficulty);
-      f.lane = lane; f.x = road.laneCenter(lane); f.attempts = row; f.time = gateTime(row) - 1/120;
+      f.lane = lane; f.x = road.laneCenter(lane); f.attempts = row; f.roadTime = f.time = gateTime(row) - 1/120;
       drive(f, .1);
       const hit = road.blockedLanes(row).includes(lane);
       assert.equal(f.attempts, row+1);
@@ -125,7 +174,7 @@ test("each lane scores against the visible barriers exactly once per row in both
 test("a mid-change collision uses the visible car position in both difficulties", () => {
   for (const difficulty of ["easy","hard"]) for (const timeLeft of [.10,.24]) {
     const f = newFlight(difficulty);
-    f.time = gateTime(0) - timeLeft;
+    f.roadTime = f.time = gateTime(0) - timeLeft;
     drive(f, timeLeft, -1);
     assert.equal(f.lane, f.road.middleLane-1);
     const car = vehicleFootprint(f);

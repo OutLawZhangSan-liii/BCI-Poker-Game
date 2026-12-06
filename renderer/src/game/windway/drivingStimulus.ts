@@ -17,7 +17,15 @@ export function startDrivingStimulus(targets: readonly HTMLElement[], onOnset: (
   });
   void api.startDrivingStimuli(id, bounds(), [...targetHz], drivingCycle).then(({ firstFrame }) => {
     if (!stopped) onOnset(firstFrame - performance.timeOrigin);
-  }).catch(() => { if (!stopped) onError("独立刺激视图启动失败"); });
+  }).catch(error => {
+    if (stopped) return;
+    const detail = String(error?.message ?? error ?? "")
+      .replace(/^Error invoking remote method 'driving-stimuli:start':\s*/, "").replace(/^Error:\s*/, "");
+    // The two-target desktop host used one generic error for a three-target request.
+    onError(detail === "刺激区参数无效"
+      ? "桌面刺激模块未接受三个目标，请完整退出并重新启动游戏"
+      : detail || "独立刺激视图启动失败");
+  });
   const observer = new ResizeObserver(update);
   targets.forEach(el => observer.observe(el));
   window.addEventListener("resize", update);

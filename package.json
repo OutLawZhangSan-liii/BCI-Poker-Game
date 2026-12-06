@@ -5,9 +5,9 @@
   "type": "module",
   "main": "dist-desktop/main/main.js",
   "scripts": {
-    "start": "npm run build && electron .",
+    "start": "npm run build && node tools/launch-electron.cjs .",
     "predev": "node packaging/build-driving-targets.cjs",
-    "dev": "concurrently -k \"vite\" \"tsc -p desktop/tsconfig.json --watch\" \"wait-on tcp:5173 file:dist-desktop/main/main.js && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron .\"",
+    "dev": "concurrently -k --success first \"vite\" \"tsc -p desktop/tsconfig.json --watch\" \"wait-on tcp:5173 file:dist-desktop/main/main.js && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 node tools/launch-electron.cjs .\"",
     "build": "node packaging/build-driving-targets.cjs && vite build && tsc -p desktop/tsconfig.json",
     "typecheck": "tsc -p desktop/tsconfig.json --noEmit && tsc -p renderer/tsconfig.json --noEmit",
     "test": "npm run test:stimulus && npm run test:challenge && npm run test:presentation && npm run test:teaching && npm run test:python",

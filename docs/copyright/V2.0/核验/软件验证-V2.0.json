@@ -1,7 +1,8 @@
 {
   "product": "神工-神游",
   "version": "2.0.0",
-  "change": "更新公路驾驶的方向箭头、说明书、配套源码和纯录屏",
+  "scene": "road-center-hold-v12",
+  "snapshotFiles": 554,
   "smoke": {
     "packaged": true,
     "bundledGateway": true,
@@ -18,36 +19,26 @@
     }
   },
   "automatedTests": {
-    "javascript": 129,
-    "python": 50
+    "javascript": 133,
+    "python": 51
+  },
+  "drivingStimulusSoftwareHz": {
+    "left": 12.0,
+    "right": 15.0,
+    "center": 13.01,
+    "rendererBlocked": true
   },
   "document": {
     "pages": 44,
     "figures": 28,
     "verifiedTocEntries": 60,
     "commentsChecked": 18,
-    "sourceFiles": 131,
-    "sourceLinesNonblank": 14658
+    "codeDocumentPages": 301,
+    "sourceFiles": 133,
+    "codeLines": 14618,
+    "nonblankLines": 15031,
+    "physicalLines": 15821
   },
-  "drivingArrows": {
-    "windowsGdiHz": [
-      11.99,
-      14.97
-    ],
-    "busyRendererGdiHz": [
-      11.99,
-      15.03
-    ],
-    "resizedGeometryChecked": true,
-    "packagedNativeStartAndResume": "passed with synthetic EEG",
-    "errorDialogObservedDuringRecording": false,
-    "realEegTested": false
-  },
-  "screenRecording": {
-    "durationSeconds": 128,
-    "subtitleCues": 25,
-    "width": 1920,
-    "height": 1080,
-    "roadScenesRecaptured": true
-  }
+  "realEegTested": false,
+  "photodiodeTested": false
 }

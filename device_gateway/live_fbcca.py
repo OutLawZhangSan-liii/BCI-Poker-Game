@@ -49,8 +49,8 @@ class LiveFbcca:
         if not 2 <= len(frequencies) <= 4 or len(set(frequencies)) != len(frequencies) or not all(
                 np.isfinite(f) and 6 <= f <= 30 for f in frequencies):
             raise ValueError("目标频率无效")
-        if mode == "flight" and list(frequencies) != [12, 15]:
-            raise ValueError("纸飞机需要左右 12 / 15 Hz")
+        if mode == "flight" and list(frequencies) not in ([12, 15], [12, 15, 13]):
+            raise ValueError("驾驶目标须为左 12 Hz、右 15 Hz，可追加中央 13 Hz")
         self.trial, self.onset, self.mode = trial, onset, mode
         self.frequencies = list(frequencies)
         self.index = 0

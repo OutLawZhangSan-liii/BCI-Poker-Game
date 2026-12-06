@@ -110,7 +110,7 @@ function App() {
   const windwayPackets = useRef<((chunk: EegChunk | null) => void) | null>(null);
   const requestFlightTrigger = useCallback(async (marker: FlightTriggerMarker) => {
     const { data } = await clientRef.current.command<FlightTriggerReply>("stimulus_trigger_onset", {
-      ...marker, markerType: "paper_plane_stimulus_start", source: "paper-plane", liveMode: "flight", targetFrequenciesHz: [12, 15],
+      ...marker, markerType: "paper_plane_stimulus_start", source: "paper-plane", liveMode: "flight",
     });
     return data;
   }, []);
@@ -772,10 +772,10 @@ function App() {
   const floatingModalOpen = gameFloatingModalOpen || (appView === "teaching" && teachingReferenceOpen);
   useLayoutEffect(() => {
     applyPresentation(activePresentation);
-    // Native caption buttons sit above the DOM and do not receive its backdrop.
-    void window.brainGameDesktop.setWindowAppearance(titleBarAppearance(activePresentation, floatingModalOpen))
+    // Sync the native icon color and the background used by platforms with a solid caption.
+    void window.brainGameDesktop.setWindowAppearance(titleBarAppearance(activePresentation, floatingModalOpen, appView === "windway"))
       .catch(cause => console.error("窗口按钮颜色同步失败", cause));
-  }, [activePresentation, floatingModalOpen]);
+  }, [activePresentation, floatingModalOpen, appView]);
   const gameRasterQuality = challengeRecord ? challengeRasterQuality(challengeRecord.configuration.stimulus) : CURRENT_RASTER_QUALITY;
   const sendGameMarker = (payload: Record<string, unknown>, command: "stimulus_marker" | "card_stimulus_onset" = "stimulus_marker") => challengeSimulation
     ? Promise.resolve({ data: { markerSampleIndex: "0", alignmentSource: "simulation" } })

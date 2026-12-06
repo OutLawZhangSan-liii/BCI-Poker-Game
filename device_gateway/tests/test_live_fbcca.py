@@ -100,6 +100,25 @@ class LiveFbccaTests(unittest.TestCase):
                 self.live.start("resume", self.cursor, "flight", [12, 15])
                 self.assertEqual(self.live.poll("resume"), {})
 
+    def test_road_center_is_a_confirmed_target_distinct_from_rejection(self):
+        for fs in (250, 1000):
+            with self.subTest(fs=fs):
+                self.live = LiveFbcca(SimpleNamespace(sample_rate_hz=fs, lead_names=["P3","P4","Oz","Pz"]))
+                self.cursor = 0
+                frequencies = [12, 15, 13]
+                t = np.arange(4*fs) / fs
+                phase = np.arange(4)[:, None] * .2
+                def tone(hz):
+                    return 10*np.sin(2*np.pi*hz*t + phase) + 2*np.sin(4*np.pi*hz*t + phase)
+                self.raw = np.hstack([tone(12), tone(13), tone(12), tone(15), np.zeros((4, 4*fs))])
+                self.live.start("road", fs // 2, "flight", frequencies)
+                for segment, expected in enumerate([0, 2, 0, 1, None]):
+                    self.feed((segment+1)*4*fs)
+                    w = self.live.poll("road")
+                    self.assertEqual([m["frequencyHz"] for m in w["matches"]], frequencies)
+                    self.assertEqual(w["candidateIndex"], expected)
+                    self.assertEqual(w["rejected"], expected is None)
+
     def test_long_window_fallback_short_priority_and_neutral(self):
         from unittest.mock import patch
         fs = self.fs

@@ -1,5 +1,5 @@
 import { rankScores, scoreFilteredBanks } from "../../bci/signal/fbcca";
-import { targetHz, type Direction, type WindowMode } from "./flight";
+import { drivingDirection, targetHz, type Direction, type WindowMode } from "./flight";
 
 // Fourth-order Chebyshev I, 0.5 dB ripple. Two conjugate pole pairs per cutoff.
 // Prewarp before the bilinear transform; normalize each cascade at DC or Nyquist.
@@ -19,7 +19,7 @@ export function chebyshevSections(fs: number, cutoff: number, high: boolean) {
     return [gain, (high ? -2 : 2) * gain, gain, a1, a2];
   });
 }
-export interface Vote { dir: Direction; window: 1 | 2 }
+export interface Vote { dir: Direction; rejected: boolean; window: 1 | 2 }
 export class WindwayDecoder {
   private readonly ring: Float64Array[][];
   private readonly sections: number[][][];
@@ -29,7 +29,7 @@ export class WindwayDecoder {
   private nextVote: number;
   private samples = 0;
   private offsets: number[] = [];
-  private previous: Direction[] = [0, 0];
+  private previous: (Direction | null)[] = [null, null];
   private readonly fs: number;
   private readonly mode: WindowMode;
   constructor(fs: number, mode: WindowMode) {
@@ -41,13 +41,13 @@ export class WindwayDecoder {
     this.ring = this.sections.map(() => Array.from({length: 4}, () => new Float64Array(this.capacity * 2)));
     this.states = this.sections.map(() => Array.from({length: 4}, () => new Float64Array(8)));
   }
-  private vote(seconds: 1 | 2): Direction {
+  private vote(seconds: 1 | 2): Direction | null {
     const end = this.samples % this.capacity + this.capacity;
     const windows = this.ring.map(bank => bank.map(row => row.subarray(end - seconds * this.fs, end)));
     const result = rankScores(scoreFilteredBanks(windows, this.fs, [...targetHz], 2, undefined, false));
     const dir = result.confidence >= (seconds === 1 ? .70 : .55) && result.margin >= .08
-      ? (result.candidateIndex === 0 ? -1 : 1) : 0;
-    const confirmed = this.previous[seconds - 1] === dir ? dir : 0;
+      ? drivingDirection(result.candidateIndex) : null;
+    const confirmed = this.previous[seconds - 1] === dir ? dir : null;
     this.previous[seconds - 1] = dir;
     return confirmed;
   }
@@ -73,9 +73,10 @@ export class WindwayDecoder {
       this.samples++;
       if (this.samples !== this.nextVote) continue;
       this.nextVote += this.stride;
-      const fast = this.mode === "dynamic" ? this.vote(1) : 0;
-      const slow = this.samples >= Math.round(2.5 * this.fs) ? this.vote(2) : 0;
-      emit({dir: fast || slow, window: fast ? 1 : 2}, i);
+      const fast = this.mode === "dynamic" ? this.vote(1) : null;
+      const slow = this.samples >= Math.round(2.5 * this.fs) ? this.vote(2) : null;
+      const dir = fast ?? slow;
+      emit({dir: dir ?? 0, rejected: dir === null, window: fast !== null ? 1 : 2}, i);
     }
   }
 }

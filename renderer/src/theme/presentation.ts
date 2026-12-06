@@ -39,8 +39,9 @@ export function modalBackdrop(version: PresentationVersion) {
   const alpha = version === "crayon-paper-v1" ? .16 : .26;
   return { rgb, alpha, css: `rgba(${rgb.join(",")},${alpha})` };
 }
-export function titleBarAppearance(version: PresentationVersion, dimmed: boolean) {
+export function titleBarAppearance(version: PresentationVersion, dimmed: boolean, overRoad = false) {
   const palette = presentationPalette(version), backdrop = modalBackdrop(version);
+  if (overRoad) return { color: "#00000000", symbolColor: palette.ink };
   const color = dimmed ? "#" + [1, 3, 5].map((offset, i) => Math.round(
     parseInt(palette.background.slice(offset, offset + 2), 16) * (1 - backdrop.alpha) + backdrop.rgb[i] * backdrop.alpha,
   ).toString(16).padStart(2, "0")).join("").toUpperCase() : palette.background;

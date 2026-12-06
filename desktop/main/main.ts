@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { GatewaySidecar } from "./sidecar.js";
 import { IPC } from "./types.js";
-import { validateWindowAppearance } from "./windowAppearance.js";
+import { nativeTitleBarAppearance, validateWindowAppearance } from "./windowAppearance.js";
 import { ChallengeStore } from "./challengeStore.js";
 import { runChallengeSmoke } from "./challengeSmoke.js";
 
@@ -65,7 +65,7 @@ function createWindow(): BrowserWindow {
     show: false,
     title: "神工-神游",
     titleBarStyle: "hidden",
-    titleBarOverlay: { color: "#FAFBFE", symbolColor: "#17356B", height: 64 },
+    titleBarOverlay: { ...nativeTitleBarAppearance({ color: "#FAFBFE", symbolColor: "#17356B" }, process.platform), height: 64 },
     icon: app.isPackaged
       ? path.join(process.resourcesPath, "app-icon.ico")
       : path.join(projectRoot, "packaging", "icon.ico"),
@@ -121,7 +121,7 @@ function registerIpc(sessionsDirectory: string): void {
     if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame)
       throw new Error("无法更新窗口外观");
     const appearance = validateWindowAppearance(value);
-    if (process.platform === "win32" || process.platform === "linux") mainWindow.setTitleBarOverlay(appearance);
+    if (process.platform === "win32" || process.platform === "linux") mainWindow.setTitleBarOverlay(nativeTitleBarAppearance(appearance, process.platform));
   });
   ipcMain.handle(IPC.getStatus, () => sidecar?.getStatus() ?? "stopped");
   ipcMain.handle(IPC.getConnection, () => sidecar?.getConnection() ?? null);
@@ -191,11 +191,6 @@ async function runRendererSmokeTest(window: BrowserWindow): Promise<void> {
     if (status.querySelector('button') || document.querySelector('[aria-label="识别验证"]')) {
       throw new Error('牌桌仍有独立验证入口');
     }
-    const promptStyle = node => {
-      const style = getComputedStyle(node);
-      return [style.fontFamily, style.fontSize, style.color, style.textAlign].join('|');
-    };
-    const tablePromptStyle = promptStyle(status);
     const start = document.querySelector('.game-start-action button');
     if (!start || start.disabled) throw new Error('正式游戏入口不可用');
     start.click();
@@ -206,20 +201,16 @@ async function runRendererSmokeTest(window: BrowserWindow): Promise<void> {
     await sleep(100);
     [...document.querySelectorAll('.view-nav button')].find(button => button.textContent.trim() === '公路驾驶')?.click();
     await sleep(100);
-    const flightStatus = document.querySelector('.windway-tools .game-setup-status');
-    if (flightStatus?.textContent.trim() !== '等待开始' || promptStyle(flightStatus) !== tablePromptStyle) {
-      throw new Error('公路驾驶待机提示的文字和样式应与牌桌一致');
-    }
     const flightStart = document.querySelector('.windway-start-action button');
     if (flightStart?.textContent.trim() !== '开始驾驶' || !flightStart.disabled ||
-        !document.getElementById(flightStart.getAttribute('aria-describedby'))?.textContent.includes('开始采集')) {
-      throw new Error('公路驾驶应直接提供开始驾驶入口，并在按钮旁提示采集要求');
+        flightStart.hasAttribute('aria-describedby') || document.querySelector('.windway-start-action [role="status"]')) {
+      throw new Error('未采集时应禁用开始驾驶，并隐藏按钮旁的提示');
     }
     const settings = [...document.querySelectorAll('.windway .game-control-label')].map(element => element.textContent);
     if (settings.join('/') !== '难度/局长' || document.querySelector('.windway-rules')?.textContent.includes('在线测试')) {
       throw new Error('公路驾驶仍有在线测试设置或说明');
     }
-    return { gameRulesOpened: true, sharedSetupPrompt: true, freeFlightOnly: true };
+    return { gameRulesOpened: true, silentOfflineDrivingSetup: true, freeFlightOnly: true };
   })()`);
   console.log(`RENDERER_SMOKE_RESULT=${JSON.stringify(result)}`);
 }

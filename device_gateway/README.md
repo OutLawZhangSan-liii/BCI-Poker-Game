@@ -87,7 +87,7 @@ Electron 生命周期冒烟测试已验证窗口、preload、sidecar readiness �
 
 ## 纸飞机刺激标签
 
-公路驾驶沿用纸飞机的 `stimulus_trigger_onset`，与扑克牌共用 UDP 发标和 7110 回标检测。当前标签带有 `sceneVersion: road-arrow-v7`、`difficulty`、`laneCount`、`barriersPerRow` 和刺激底色不透明度 `stimulusOpacity`（当前为 1）。上一版方形独立刺激为 `road-independent-stimulus-v6`，浏览器内合成的驾驶场景为 `road-sketch-fluid-v5`，旧固定比例手绘画面为 `road-sketch-v4`，旧难度分级画面为 `road-lane-difficulty-v3`，旧五车道版本为 `road-five-lanes-v2`，旧拱门版本为 `road-v1`。每次出发或继续驾驶的首帧发一次 `01 00`，记录在会话的 `markers.jsonl` 中，类型为 `paper_plane_stimulus_start`。记录包括首帧时刻、全局采样序号和是否为继续驾驶。动态窗记录带有 `windowMode: dynamic` 和 `analysisWindowSecondsList: [1, 2]`；每次 `live_window` 返回的有效结果用 `windowSeconds` 标明该次输出的窗长。回标失败见 `events.jsonl` 的 `stimulus_trigger_failed`。
+公路驾驶沿用纸飞机的 `stimulus_trigger_onset`，与扑克牌共用 UDP 发标和 7110 回标检测。三目标公路驾驶使用 `sceneVersion: road-center-hold-v12`，`targetFrequenciesHz` 依次为 `[12, 15, 13]`，对应左转、右转、保持。13 Hz 被确认时 `candidateIndex` 为 2，拒识时为 `null`。旧双目标全屏版本为 `road-classic-arrows-v11`，固定 16:9 画幅为 `road-classic-arrows-v10`，Windows 箭头按显示器 VBlank 唤醒绘制。经典公路的旧版 `road-classic-arrows-v9` 使用软件定时，之前的手绘公路为 `road-arrow-overlay-v8`。本版标签带有 `sceneVersion`、`difficulty`、`laneCount`、`barriersPerRow` 和刺激底色不透明度 `stimulusOpacity`（当前为 1）。旧版 `road-arrow-v7` 在部分 Windows 桌面上可能只显示静止箭头，回标仅表明软件启动了刺激。上一版方形独立刺激为 `road-independent-stimulus-v6`，浏览器内合成的驾驶场景为 `road-sketch-fluid-v5`，旧固定比例手绘画面为 `road-sketch-v4`，旧难度分级画面为 `road-lane-difficulty-v3`，旧五车道版本为 `road-five-lanes-v2`，旧拱门版本为 `road-v1`。每次出发或继续驾驶的首帧发一次 `01 00`，记录在会话的 `markers.jsonl` 中，类型为 `paper_plane_stimulus_start`。记录包括首帧时刻、全局采样序号和是否为继续驾驶。动态窗记录带有 `windowMode: dynamic` 和 `analysisWindowSecondsList: [1, 2]`；每次 `live_window` 返回的有效结果用 `windowSeconds` 标明该次输出的窗长。回标失败见 `events.jsonl` 的 `stimulus_trigger_failed`。
 
 ## 阶段 6：Renderer 数据链路
 
